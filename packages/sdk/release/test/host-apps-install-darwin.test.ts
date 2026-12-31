@@ -341,7 +341,7 @@ describe('host apps macOS installation', () => {
     expect(receipt.observationDeclaration).toMatchObject({
       service: 'stitchdevkit.node-observation',
       path: macDeclarationPath,
-      callers: 1,
+      callers: 2,
       listing: 'listed',
     });
     /* And the capability follows the declaration, not the platform. */

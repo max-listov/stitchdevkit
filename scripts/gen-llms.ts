@@ -45,7 +45,7 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
   './release/read-only/wire-client':
     'StitchWire-backed node observation delivery, descriptor, node surface and verification',
   './release/run-observation':
-    'Live node queue, named runs, run progress, publications in flight, memory pause state, workload runner and remote SSH devkit run wrapper/refusal classifier',
+    'Live node queue, changes of runs as they happen, named runs, run progress, publications in flight, memory pause state, workload runner and remote SSH devkit run wrapper/refusal classifier',
   './release/node-control':
     'Revision publication, route fragments and logging, node jobs, runtime plans and runtime owner contracts',
   './release/probes/mcp': 'Isolated MCP tool probe',
@@ -55,6 +55,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Browser-safe release content contracts and changelog parser (zero Node or native parser imports)',
   './release/contracts':
     'Browser-safe release, node-observation, publication, receipt and source-evidence contracts and pure synchronous verifiers (zero Node or native parser imports)',
+  './release/ci-run':
+    'Browser-safe contract of a CI run alone: its summary, states and the snapshot readCiRun answers',
   './release/library':
     'Library publication primitive: a declaration of tags, packages, proofs and signer, its stage list, and runLibraryStage/runLibraryRelease that run the shared candidate, tag, push, GitHub Release, npm and verify stages',
   './release/npm':
@@ -89,6 +91,8 @@ const SUBPATH_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Browser-safe backlog, participant, relation, research, passport and waiting-on contracts and parsers (zero node: imports)',
   './quality/document-blocks':
     'Browser-safe Zod schemas, strict unknown-field parser, Markdown fence validator, records reader and JSON Schema exporter for document data blocks (zero node: imports)',
+  './quality/work-file':
+    'Browser-safe reader of the file of a work: the fields and the view its header describes, and every mistake with its line (zero node: imports)',
   './quality/requirements':
     'Declared/release requirements, trace verification and task-result proof contracts',
   './quality/policy':

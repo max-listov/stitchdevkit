@@ -211,7 +211,15 @@ test('a waiting run is said anew without losing its place, and starts with what 
     expect(absent.said).toStartWith('run-describe-target-not-found: ');
     await expect(describe(['--run', first.waitId])).rejects.toThrow('--task, --steps');
 
-    await describe(['--run', first.waitId, '--task', 'last.md', '--task', 'more.md']);
+    /* One run for a hundred tasks: a row stays short, and what a program reads has every one. */
+    const others = Array.from({ length: 99 }, (_, index) => `more-${index}.md`);
+    await describe([
+      ...['--run', first.waitId],
+      ...['last.md', ...others].flatMap((task) => ['--task', task]),
+    ]);
+    expect(renderNodeQueue(await queue()).join('\n')).toContain(
+      ', for last.md, more-0.md, more-1.md, more-2.md and 96 more, since ',
+    );
     await stopProcessGroup(holder);
     const running = await untilRead(
       queue,
@@ -224,7 +232,7 @@ test('a waiting run is said anew without losing its place, and starts with what 
       expect.objectContaining({
         label: 'build',
         task: 'last.md',
-        moreTasks: ['more.md'],
+        moreTasks: others,
         steps: ['types', 'units', 'screens'],
       }),
     ]);
@@ -245,7 +253,7 @@ test('a waiting run is said anew without losing its place, and starts with what 
     );
     expect(kept.find(({ label }) => label === 'build')).toMatchObject({
       task: 'last.md',
-      moreTasks: ['more.md'],
+      moreTasks: others,
     });
     /* It counts against the names it has now, not the two it was started with. */
     expect(
@@ -276,13 +284,14 @@ test('the parts of a run are named once, by whoever knows them', () => {
     'one',
     'two',
   ]);
+  const hundred = Array.from({ length: 100 }, (_, index) => `task-${index}.md`);
+  expect(run(...hundred.flatMap((task) => ['--task', task])).task).toEqual(hundred);
   expect(run('--steps', 'types, units').steps).toEqual(['types', 'units']);
   for (const [options, reason] of [
     [['--steps', 'types,types'], 'different names'],
     [['--steps', 'types,'], 'different names'],
     [['--steps', 'a', '--observe-only'], '--observe-only takes no place'],
     [['--steps', 'a', ...counted, '--progress-total', '2'], '--progress-match counts'],
-    [Array.from({ length: 42 }, (_, i) => (i % 2 ? `t${i}` : '--task')), 'at most 20'],
   ] as const)
     expect(() => run(...options)).toThrow(reason);
 });

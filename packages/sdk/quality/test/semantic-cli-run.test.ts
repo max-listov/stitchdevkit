@@ -176,7 +176,7 @@ describe('scan and check', () => {
     const root = await project({ 'src/a.ts': 'export const a = 1;\n' });
     expect(await cli(['check', 'src'], root)).toMatchObject({
       code: 2,
-      err: 'Usage: devkit quality check [--private-names <file>] (what to scan is declared as rules.scan.roots in .passport.json)',
+      err: 'Usage: devkit quality check [--fresh] [--private-names <file>] (what to scan is declared as rules.scan.roots in .passport.json)',
     });
   });
 });

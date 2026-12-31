@@ -4,7 +4,7 @@ import { lstat, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { anchoredChild } from '../../../../src/anchored-path.ts';
 import { canonicalDigest } from '../../../../src/canonical-json.ts';
-import { isMissing } from '../../../../src/fs-presence.ts';
+import { isMissing, lstatOrNull } from '../../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../../src/os-errno.ts';
 import { inspectNodeActiveRuns, standRuns } from './activity.ts';
 import { assertTreeWithinOneMount, walkAnchoredParent } from './anchored-walk.ts';
@@ -12,7 +12,6 @@ import { activePinOf, type NodeDevStandDeclaration } from './contract.ts';
 import { DevStandError } from './errors.ts';
 import {
   evaluateNextCacheLiveness,
-  identityOfStats,
   isExpiredAt,
   measureNextCacheTree,
   nsOfInstant,
@@ -34,8 +33,10 @@ import {
   type DevStandNextCacheReceiptEntry,
   DevStandNextCacheReceiptSchema,
 } from './next-cache-schema.ts';
+import { discoverNextCacheTargets, identityOfStats } from './next-output-discovery.ts';
 import {
   discoverNodeDevStands,
+  isStandPermanent,
   readDevStandsState,
   resolveDevStandsStateRoot,
   withDevStandLock,
@@ -51,6 +52,7 @@ function isPermissionRefusal(error: unknown): boolean {
 async function applyPlanEntry(input: {
   entry: DevStandNextCachePlanEntry;
   stand: NodeDevStandDeclaration | undefined;
+  permanent: boolean;
   stateRoot: string;
   maxAgeMs: number;
   nowMs: number;
@@ -76,16 +78,8 @@ async function applyPlanEntry(input: {
 
   const segments = entry.relativePath.split('/');
   const leaf = segments.pop() ?? '';
-  const nextDirSegment = segments.at(-1);
-  if (
-    nextDirSegment !== '.next' ||
-    (leaf !== 'dev' &&
-      leaf !== 'diagnostics' &&
-      !leaf.startsWith(DEV_STAND_NEXT_CACHE_REMOVING_PREFIX))
-  )
-    return receipt('refused', 'stand-changed');
-
-  const appRelSegments = segments.slice(0, -1);
+  const parentPath = path.resolve(stand.projectRoot, ...segments);
+  const targetPath = path.join(parentPath, leaf);
   type LockJudgeResult =
     | { readonly status: 'staged'; readonly stagedPath: string; readonly rootDev: number }
     | { readonly status: 'done'; readonly entry: DevStandNextCacheReceiptEntry };
@@ -100,12 +94,23 @@ async function applyPlanEntry(input: {
         if (activePinOf(stored, nowMs) !== null) {
           return { status: 'done', entry: receipt('refused', 'pinned') };
         }
+        /* The plan names a path; that Next.js wrote it is found out again here. */
+        const target = (await discoverNextCacheTargets(stand.projectRoot)).find(
+          (found) => found.relativePath === entry.relativePath,
+        );
+        if (target === undefined || target.kind !== entry.kind) {
+          const gone = (await lstatOrNull(targetPath)) === null;
+          return {
+            status: 'done',
+            entry: gone ? receipt('gone') : receipt('refused', 'stand-changed'),
+          };
+        }
         const observations = await observeStandRoles(stand, probes.roleOptions);
         const pausedUnits = await readPausedUnitSet(probes);
-        const appDirPath = path.resolve(stand.projectRoot, ...appRelSegments);
         const roleRefusal = evaluateRoleAndPauseGuards({
           stand,
-          appDirPath,
+          permanent: input.permanent,
+          target,
           observations,
           pausedUnits,
         });
@@ -127,12 +132,10 @@ async function applyPlanEntry(input: {
         const samples = await (
           probes.processPaths ?? (() => readProcfsLivenessPaths())
         )();
-        const nextDirPath = path.resolve(stand.projectRoot, ...segments);
-        const targetPath = path.join(nextDirPath, leaf);
         const liveness = evaluateNextCacheLiveness({
-          targetPath,
-          nextDirPath,
-          appDirPath,
+          targetPath: target.absolutePath,
+          nextDirPath: target.nextDirPath,
+          appDirPath: target.appDirPath,
           samples,
         });
         if (liveness !== 'idle') {
@@ -207,7 +210,7 @@ async function applyPlanEntry(input: {
             await rename(anchoredLeaf, anchoredStaged);
             return {
               status: 'staged',
-              stagedPath: path.join(nextDirPath, stagedName),
+              stagedPath: path.join(parentPath, stagedName),
               rootDev: parent.rootStat.dev,
             };
           },
@@ -255,7 +258,7 @@ async function applyPlanEntry(input: {
 
 /**
  * Applies an unchanged `dev-stand-next-cache-plan/v1`, re-verifying every guard under each
- * stand's lock before atomically renaming and removing expired `.next/dev` and `.next/diagnostics`.
+ * stand's lock before atomically renaming and removing what Next.js left there.
  */
 export async function applyDevStandNextCacheRetention(
   plan: unknown,
@@ -277,10 +280,12 @@ export async function applyDevStandNextCacheRetention(
 
   const entries: DevStandNextCacheReceiptEntry[] = [];
   for (const entry of body.entries) {
+    const stand = standsById.get(entry.standId);
     entries.push(
       await applyPlanEntry({
         entry,
-        stand: standsById.get(entry.standId),
+        stand,
+        permanent: stand !== undefined && isStandPermanent(config, stand),
         stateRoot,
         maxAgeMs: body.maxAgeMs,
         nowMs,

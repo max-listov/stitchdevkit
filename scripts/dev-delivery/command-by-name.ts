@@ -3,6 +3,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { commandText, runFiniteCommand } from '../../packages/sdk/src/command.ts';
 import { CommandStartError } from '../../packages/sdk/src/command-error.ts';
+import { thisAccountName } from '../../packages/sdk/src/this-account.ts';
 import { OUTPUT_LIMIT } from './output-limit.ts';
 
 /** What a terminal of the account answers for `devkit`: a path, nothing, or a shell that did not answer. */
@@ -12,6 +13,7 @@ type CommandByName =
   | { readonly status: 'not-read'; readonly reason: string };
 
 const LOGIN_SHELL_TIMEOUT_MS = 15_000;
+
 /** Where every system looks; what the account adds comes from its own profile. */
 const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin';
 
@@ -22,7 +24,10 @@ const SYSTEM_PATH = '/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbi
  * would answer in place of the profile of the account.
  */
 export async function readCommandByName(
-  account: { shell: string | null; homedir: string; username: string } = userInfo(),
+  account: { shell: string | null; homedir: string; username: string } = {
+    ...userInfo(),
+    username: thisAccountName(),
+  },
 ): Promise<CommandByName> {
   const shell =
     account.shell !== null && path.isAbsolute(account.shell) ? account.shell : '/bin/sh';

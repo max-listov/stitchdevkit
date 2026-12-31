@@ -189,6 +189,13 @@ and the command line is read first.
   decision: a target with `sshAgent: 'none'` behind a hop gives the hop its own `IdentityFile` and
   `IdentityAgent none`.
 
+`devkit doctor --release-hosts [--json]` asks every host the deployments of this machine are bound to whether
+it opens without an agent, and names the projects of each. A host that opens only while an agent answers
+(`agent-only`) is one nobody can release to once the computer that holds the agent is off: until then such a
+release works, and nothing else shows the dependence. The command exits 1 for such a host and for one that
+does not open at all (`unreachable`). It opens connections of its own and joins no open master, and runs `true`
+on the host. A hop in the `Host` entry is entered by the hop's own options, so an agent used there is not seen.
+
 A step on the target that itself relied on the forwarded agent (a `git pull` over ssh on the server, run
 by a consumer's own script) no longer has one; such a host needs a key of its own for that step.
 `test/a-release-target-is-entered-only-through-one-ssh-builder.test.ts` reads the package sources and

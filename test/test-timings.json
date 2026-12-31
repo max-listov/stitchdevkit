@@ -1564,7 +1564,6 @@
     "test/the-biome-latest-gate-names-its-verdict.test.ts": 117,
     "packages/sdk/release/test/epochs-init.test.ts": 116,
     "packages/sdk/release/test/build-cache.test.ts": 116,
-    "packages/sdk/release/test/an-error-recognised-without-its-class.test.ts": 116,
     "packages/sdk/test/an-apply-passes-to-the-owning-command.test.ts": 115,
     "test/wire-primitives-are-one-contract.test.ts": 115,
     "packages/sdk/release/test/artifact-channel-publish-delivery-validation.test.ts": 114,

@@ -1,10 +1,4 @@
-import {
-  createWireClient,
-  defaultWireSocketPath,
-  type WireClient,
-} from '@stitchwire/client';
-import { readHostAppsProfile } from '../host-apps/profile.ts';
-import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
+import { createWireClient, type WireClient } from '@stitchwire/client';
 import {
   type LocalLaunchdReadOptions,
   readLocalLaunchdNodeApps,
@@ -26,7 +20,7 @@ import {
   type NodeReadOnlyClient,
 } from './read/read-only-client.ts';
 import { createLocalResidentNodeReadDelivery } from './read/read-only-local.ts';
-import { wireAgentSocketOf } from './service/wire-agent-state.ts';
+import { resolveWireAgentSocket } from './service/wire-agent-socket.ts';
 import { createFittingWireClient } from './service/wire-client-socket.ts';
 
 type FacadeWireClient = Pick<WireClient, 'invokeService' | 'stream'>;
@@ -71,21 +65,6 @@ export type ReadLocalTargetLogsInput = Omit<
 
 const DEFAULT_FACADE_TIMEOUT_MS = 15_000;
 
-async function resolveDefaultWireSocketPath(explicit?: string): Promise<string> {
-  if (explicit !== undefined && explicit.length > 0) return explicit;
-  const fromEnv = Bun.env.STITCHWIRE_SOCKET?.trim();
-  if (fromEnv && fromEnv.length > 0) return fromEnv;
-  try {
-    const profileFile = await resolveHostAppsProfileFile({});
-    const profile = await readHostAppsProfile({ profileFile });
-    const configured = wireAgentSocketOf(profile);
-    if (configured !== undefined && configured.length > 0) return configured;
-  } catch {
-    // tolerates: missing or unreadable node apps profile falls back to StitchWire default socket path.
-  }
-  return defaultWireSocketPath();
-}
-
 async function withWireReadClient<Result>(
   options: {
     readonly node: string;
@@ -107,7 +86,7 @@ async function withWireReadClient<Result>(
     if (options.wireClient !== undefined) {
       activeWire = options.wireClient;
     } else {
-      const socketPath = await resolveDefaultWireSocketPath(options.wireSocketPath);
+      const socketPath = await resolveWireAgentSocket(options.wireSocketPath);
       ownedClient = await createFittingWireClient(
         {
           socketPath,

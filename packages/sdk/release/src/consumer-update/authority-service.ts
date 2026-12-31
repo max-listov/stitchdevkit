@@ -1,4 +1,4 @@
-import { serviceCaller } from '@stitchwire/client';
+import { serviceCaller } from '@stitchwire/client/server';
 import { AppError, forbidden, implement, unauthorized } from 'stitchkit/server';
 import { NodeStateLockTimeoutError } from '../node/state-lock.ts';
 import { consumerUpdateAuthorityContract } from './authority-contract.ts';

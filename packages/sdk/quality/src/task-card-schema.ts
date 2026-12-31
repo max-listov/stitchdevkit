@@ -62,7 +62,9 @@ export type TaskCardParticipant = z.infer<typeof TaskCardParticipantSchema>;
  * of its own field, so a damaged task is a card with its damage and never a missing task.
  */
 export const TaskCardSchema = z.strictObject({
-  /** The file name, which is the identity of a task. */
+  /** Its number for good (`document-id-schema.ts`), as it is written; `null` for a task from before it. */
+  id: TextSchema,
+  /** The file name, by which a task is named within its backlog. */
   name: z.string().min(1),
   /** The path the text was read from, as it was given. */
   file: z.string().min(1),
@@ -95,8 +97,6 @@ export const TaskCardSchema = z.strictObject({
   effort: TextSchema,
   impact: TextSchema,
   defrost: TextSchema,
-  workItemId: TextSchema,
-  handoffId: TextSchema,
   implementationRepository: TextSchema,
   voices: z.array(z.string()),
   tags: z.array(z.string()),
@@ -106,7 +106,7 @@ export const TaskCardSchema = z.strictObject({
   relationIssues: z.array(TaskRelationIssueSchema),
   waitingOn: z.array(TaskWaitingOnSchema),
   waitingOnErrors: z.array(TaskWaitingOnIssueSchema),
-  /** The runs whose result the task waits for; one that cannot be read is in `errors`. */
+  /** The runs whose result the task waits for, each with the items of it that are still open; one that cannot be read is in `errors`. */
   checkedBy: z.array(TaskCheckSchema),
   releaseRequirements: z.array(ReleaseRequirementSchema),
   releaseRequirementIssues: z.array(ReleaseRequirementsIssueSchema),

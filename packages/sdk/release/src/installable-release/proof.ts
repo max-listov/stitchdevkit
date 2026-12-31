@@ -17,6 +17,7 @@ import { InstallableReleaseError } from './error.ts';
 import type { ProductInstallerDeclaration } from './installer.ts';
 import { Proof } from './proof-bench.ts';
 import { changedData } from './proof-data.ts';
+import { refusedDownload } from './proof-download.ts';
 import { earlierInstallation } from './proof-earlier.ts';
 import { Broken, expectDone, expectRefusal } from './proof-expectations.ts';
 import { commandHere, type ProofRelease } from './proof-home.ts';
@@ -220,6 +221,7 @@ export async function proveProductInstaller(
           `${newer.version} asked for as 999.0.0`,
         );
       });
+      await proof.check('refused-download', () => refusedDownload(proof, newer));
       await proof.check('foreign-command', () => foreignCommand(proof, older, newer));
       await proof.check('earlier-installation', () =>
         earlierInstallation(proof, options.installer, older, newer),

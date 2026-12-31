@@ -31,6 +31,7 @@ import {
   readValidBunTestTimings,
   resolveBunTestTimingsCachePath,
 } from './bun-test-timings.ts';
+import type { CommandRest } from './command-rest.ts';
 import type { HeldNodeRun } from './held-run.ts';
 import { withPlacesNamed, withRunCompilerPlaces } from './run-compiler-places.ts';
 import { RUN_LAUNCHER_ENVIRONMENT, withRunLauncher } from './run-launcher.ts';
@@ -39,16 +40,15 @@ import {
   runPlaceEnvironment,
   withNodeRunPlace,
 } from './run-place.ts';
+import type { RunArguments, ShardCountSpec } from './run-place-args.ts';
+import { runNodeRunCommand } from './run-place-command.ts';
+import { buildScopeReentryArgv } from './run-scope-reentry.ts';
 import {
   formatShardReentryArgs,
   hasPassWithNoTestsFlag,
-  type RunArguments,
-  type ShardCountSpec,
   type ShardOptions,
   shardOptionsOf,
-} from './run-place-args.ts';
-import { runNodeRunCommand } from './run-place-command.ts';
-import { buildScopeReentryArgv } from './run-scope-reentry.ts';
+} from './run-shard-args.ts';
 
 const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const SHARD_SCRATCH_PREFIX = 's';
@@ -347,6 +347,8 @@ export async function runShardedBunTestInNodePlace(
     onStart?: () => void;
     report: (line: string) => void;
     wrapExecution?: (action: () => Promise<number>) => Promise<number>;
+    /** The sleep of the command this process was started for, while it waits (`command-rest.ts`). */
+    rest?: CommandRest;
     deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
       execute?: typeof runNodeRunCommand;
     };
@@ -380,6 +382,7 @@ export async function runShardedBunTestInNodePlace(
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.kind,
+    ...(input.heavy ? { heavy: true } : {}),
     ...(input.task === undefined ? {} : { task: input.task }),
     ...(input.facts === undefined ? {} : { facts: input.facts }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
@@ -390,6 +393,7 @@ export async function runShardedBunTestInNodePlace(
     /* The shards are its steps, and it alone knows them. */
     steps: { names: [], fixed: true },
     report: input.report,
+    ...(input.rest ? { rest: input.rest } : {}),
     ...(input.deps ? { deps: input.deps } : {}),
     failed: isFailedExit,
     inside: (held) =>

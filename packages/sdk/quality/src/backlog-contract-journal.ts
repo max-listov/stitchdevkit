@@ -31,29 +31,6 @@ const ParticipantsSchema = z.object({
     )
     .optional(),
 });
-const TaskHandoffReferenceSchema = z.strictObject({
-  workItemId: z.uuid(),
-  handoffId: z.uuid(),
-});
-type TaskHandoffReference = z.infer<typeof TaskHandoffReferenceSchema>;
-const HandoffDocumentSchema = TaskHandoffReferenceSchema.loose();
-
-/** A native task route is recorded by identity, never inferred from the participant's title. */
-export function handoffReferenceOf(
-  frontmatter: string,
-): TaskHandoffReference | undefined {
-  let header: unknown;
-  try {
-    header = Bun.YAML.parse(frontmatter);
-  } catch {
-    // tolerates: a header that is not valid YAML; it names no handoff, and the header check reports the damage itself.
-    return undefined;
-  }
-  const parsed = HandoffDocumentSchema.safeParse(header);
-  return parsed.success
-    ? { workItemId: parsed.data.workItemId, handoffId: parsed.data.handoffId }
-    : undefined;
-}
 
 /**
  * The `participants` log, read by the parser that already validated the block.
@@ -130,9 +107,7 @@ export function participantsOf(frontmatter: string): JournalEntry[] {
  */
 export function unanswerableHandovers(
   participants: readonly { role: string; address: string; title: string }[],
-  handoff?: TaskHandoffReference,
 ): { role: string; title: string }[] {
-  if (handoff && TaskHandoffReferenceSchema.safeParse(handoff).success) return [];
   return participants
     .filter(
       (entry) =>
@@ -377,26 +352,13 @@ export function repeatedRefLine(lines: readonly string[], index: number): boolea
  */
 export function replyTarget(
   participants: readonly JournalEntry[],
-  handoff?: TaskHandoffReference,
 ):
   | { status: 'address'; role: string; address: string }
-  | {
-      status: 'native-handoff';
-      role: 'handed-over';
-      workItemId: string;
-      handoffId: string;
-    }
   | { status: 'refused'; reason: string; candidate?: { role: string; address: string } } {
   if (participants.length === 0)
     return { status: 'refused', reason: 'the task carries no participants journal' };
   const lastOf = (role: string): JournalEntry | undefined =>
     participants.filter((entry) => entry.role === role).at(-1);
-  if (
-    lastOf('handed-over') &&
-    handoff &&
-    TaskHandoffReferenceSchema.safeParse(handoff).success
-  )
-    return { status: 'native-handoff', role: 'handed-over', ...handoff };
   for (const candidate of [lastOf('handed-over'), lastOf('authored')]) {
     if (candidate === undefined) continue;
     if (candidate.address !== '')

@@ -103,4 +103,11 @@ export const ru: VocabularyWords = {
     ],
     waited: ['видит'],
   },
+  researchItem: { task: 'Задача', before: 'Было', after: 'Стало' },
+  checkList: {
+    from: 'Откуда',
+    how: 'Чем',
+    afterRelease: 'После выпуска',
+    returned: 'Вернулось',
+  },
 };

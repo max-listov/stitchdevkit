@@ -22,7 +22,7 @@ type TellsItself =
 const USAGE_OF: Readonly<Record<Exclude<Operation, TellsItself>, string>> = {
   scan: 'scan <file-or-directory> [...]',
   check:
-    'check [--private-names <file>]\n\nChecks the whole tree by the rules `.passport.json` declares (`rules.scan.roots` says what to scan) and writes nothing.\nIt takes a place in the line of the node; whoever asks while the same tree is being checked gets the answer of that check.',
+    'check [--fresh] [--private-names <file>]\n\nChecks the whole tree by the rules `.passport.json` declares (`rules.scan.roots` says what to scan) and writes nothing.\nIt takes a place in the line of the node; whoever asks while the same tree is being checked gets the answer of that check.\nFiles it found nothing in are not read again until they, the rules or DevKit change; `--fresh` reads all of them.',
   connect: 'connect [core|strict]',
   imports: 'imports <directory> [...]',
   policy: 'policy [biome.json] [--write]',

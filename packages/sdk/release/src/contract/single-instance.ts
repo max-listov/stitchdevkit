@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { TRAFFIC_SWITCH_DEFAULT_PAUSE_MS } from '../traffic-switch/contract.ts';
+
+/**
+ * Default pause budget held when a single-instance role omits `maxPauseMs` (matching
+ * `DefaultPauseWait` in `traffic-switch/internal/traffic/normalize.go`).
+ */
+export const TRAFFIC_SWITCH_DEFAULT_PAUSE_MS = 30_000;
 
 /**
  * Pause policy for a role/process that cannot run two instances side by side.

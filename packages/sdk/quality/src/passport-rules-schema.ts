@@ -6,6 +6,7 @@ import {
 } from './ai-provider-boundary.ts';
 import { BacklogStageSchema } from './backlog-reference.ts';
 import { DATE_OR_TIMESTAMP, isDocumentTime } from './document-time.ts';
+import { TaskSectionKeySchema } from './document-vocabulary.ts';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
 
 /**
@@ -70,6 +71,25 @@ export const RequiredFieldSchema = z.strictObject({
    */
   basis: RequirementBasisSchema.optional(),
 });
+
+/**
+ * A section this repository's tasks owe, from the date it began owing it, by the key of the
+ * vocabulary: what the heading is called is `rules.vocabulary`. Only live tasks are asked.
+ */
+export const RequiredSectionSchema = z.strictObject({
+  section: TaskSectionKeySchema,
+  since: RuleSinceSchema,
+  /** The date of a task the threshold is compared with, as for a required field. */
+  basis: RequirementBasisSchema.optional(),
+  /** Where the section is owed, when it is not in every live stage. */
+  stages: z
+    .array(BacklogStageSchema.extract(['inbox', 'planned', 'in-progress']))
+    .min(1)
+    .optional(),
+  /** The repository's explanation, carried into the refusal. */
+  reason: z.string().min(1).regex(/\S/).optional(),
+});
+export type RequiredSection = z.infer<typeof RequiredSectionSchema>;
 
 /**
  * Roles the `participants` log must carry, each from the date it began.

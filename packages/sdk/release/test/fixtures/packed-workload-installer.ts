@@ -46,8 +46,9 @@ export async function installPackedWorkloadFixture(root: string, targetRoot: str
         destination: prebuilt,
         onlyRun: true,
       });
-      // The installed program is only started here, so the node gets a name of the run's one file.
-      const installer = `import {installHostApps} from 'stitchdevkit/release';import path from 'node:path';import {link,realpath} from 'node:fs/promises';const entry=await realpath(Bun.resolveSync('stitchdevkit',process.cwd()));if(!entry.startsWith(path.join(process.cwd(),'node_modules')+path.sep))throw new Error('fixture resolved source instead of archive');await installHostApps({packageRoot:path.dirname(path.dirname(entry)),targetRoot:${JSON.stringify(targetRoot)},nodeId:'disposable-launch-fixture',buildBinary:(_entrypoint,output)=>link(${JSON.stringify(prebuilt)},output)});`;
+      // A file of its own, as an install makes it: each new link to the run's one program moves its ctime,
+      // and the installer refuses a file that changes while it is hashed.
+      const installer = `import {installHostApps} from 'stitchdevkit/release';import path from 'node:path';import {constants,copyFile,realpath} from 'node:fs/promises';const entry=await realpath(Bun.resolveSync('stitchdevkit',process.cwd()));if(!entry.startsWith(path.join(process.cwd(),'node_modules')+path.sep))throw new Error('fixture resolved source instead of archive');await installHostApps({packageRoot:path.dirname(path.dirname(entry)),targetRoot:${JSON.stringify(targetRoot)},nodeId:'disposable-launch-fixture',buildBinary:(_entrypoint,output)=>copyFile(${JSON.stringify(prebuilt)},output,constants.COPYFILE_FICLONE)});`;
       await writeFile(path.join(owner, 'install.ts'), installer);
       await requireProcess([process.execPath, 'install.ts'], owner, processPolicy);
     },

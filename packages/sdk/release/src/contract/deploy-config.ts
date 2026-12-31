@@ -1,13 +1,13 @@
 import path from 'node:path';
 import type { z } from 'zod';
-import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
-import type { AppTreeSnapshot } from '../app/app-tree.ts';
+import { ReleasePublicSummarySourceSchema } from '../../../src/release-public-summary-source.ts';
+import type { AppTreeSnapshot } from '../app/app-tree-snapshot.ts';
 import { isValidEnvironmentName } from '../app/release-env-flag.ts';
 import { type ComponentGraph, ComponentGraphSchema } from '../plan/component-plan.ts';
 import {
   type OperatorDeployMode,
   OperatorDeployModeSchema,
-} from '../transports/schemas.ts';
+} from '../transports/operator-deploy-mode.ts';
 import {
   assertEveryCommandIsReached,
   assertNoGateRunsTwice,

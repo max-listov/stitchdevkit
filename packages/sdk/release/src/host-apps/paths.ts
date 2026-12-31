@@ -52,6 +52,8 @@ export function nodeObservationStateRootForContext(input: {
 
 /** The root a node lives under: the one named, else the staged one the environment names, else `/`. */
 
+export type HostAppsPlatformPaths = ReturnType<typeof hostAppsPlatformPaths>;
+
 export function hostAppsPlatformPaths(input: {
   platform?: NodeJS.Platform;
   homeDirectory?: string;

@@ -2,9 +2,9 @@
 title: A repository declares itself in one file
 description: Merge the two declarations a repository already writes into one versioned `.repository.json` — identity, layout, rules and domain — so no consumer, and no part of this package, keeps a second copy of facts the repository already knows.
 type: decision
-status: active
+status: accepted
 created: 2026-09-09
-updated: 2026-09-09 13:44 +07:00
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # A repository declares itself in one file

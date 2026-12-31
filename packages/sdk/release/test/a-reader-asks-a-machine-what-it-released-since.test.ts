@@ -1,174 +1,16 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
 import path from 'node:path';
-import { LOCAL_API_VERSION } from '@stitchwire/client';
 import { z } from 'zod';
-import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import type { NodeReleaseHistoryPage } from '../src/release-history/contract.ts';
+import { readReleaseHistory, releasesHere } from '../src/release-history/store.ts';
 import {
-  NODE_OBSERVATION_INGRESS_PATH,
-  NODE_OBSERVATION_REVISION,
-  NODE_OBSERVATION_SERVICE,
-} from '../src/node/observation/policy.ts';
-import { createNodeObservationWireDelivery } from '../src/node/observation/wire-client.ts';
-import { readReleaseHistoryPage } from '../src/node/read/node-contract-client.ts';
-import {
-  createNodeReadOnlyClient,
-  type NodeReadOnlyClient,
-} from '../src/node/read/read-only-client.ts';
-import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
-import type {
-  NodeReleaseHistoryPage,
-  NodeReleaseHistoryReadInput,
-  TransferredRelease,
-} from '../src/release-history/contract.ts';
-import { readNodeReleases } from '../src/release-history/read.ts';
-import { readReleaseHistory } from '../src/release-history/store.ts';
-import { acceptTransferredReleases } from '../src/release-history/transfer.ts';
-
-const tempRoot = temporaryRoots();
-const at = (minute: number): string =>
-  new Date(Date.UTC(2026, 9, 10, 9, minute)).toISOString();
-
-const release = (
-  minute: number,
-  more: Partial<TransferredRelease> = {},
-): TransferredRelease => ({
-  id: crypto.randomUUID(),
-  kind: 'publication',
-  identity: {
-    schemaVersion: 1,
-    kind: 'publication',
-    projectId: 'kit',
-    registry: 'npm',
-    packageName: 'kit',
-  },
-  version: `1.0.${minute}`,
-  tag: null,
-  sha: 'a'.repeat(40),
-  previousSha: null,
-  command: null,
-  attemptNumber: null,
-  outcome: 'verified',
-  stage: null,
-  reason: null,
-  actor: null,
-  startedAt: at(minute),
-  updatedAt: at(minute),
-  finishedAt: at(minute),
-  durationMs: 1,
-  stages: [],
-  availability: null,
-  timing: null,
-  migrations: null,
-  recovery: null,
-  commitSubject: null,
-  purpose: null,
-  contents: [
-    { unit: 'kit', version: `1.0.${minute}`, summary: `change ${minute}`, notes: null },
-  ],
-  workItems: [],
-  nodeId: 'node-1',
-  ...more,
-});
-const deployed: Partial<TransferredRelease> = {
-  kind: 'deployment',
-  identity: {
-    schemaVersion: 1,
-    projectId: 'shop',
-    deploymentId: 'shop-web',
-    environment: 'production',
-  },
-};
-
-const keep = (root: string, records: TransferredRelease[]) =>
-  acceptTransferredReleases(
-    { records, from: 'the old keeper' },
-    { root, ownNames: ['node-1'] },
-  );
-
-const never = async (): Promise<never> => {
-  throw new Error('this reader answers for the release history only');
-};
-
-/** A reader on another machine: every answer comes through the service a node gives to StitchWire. */
-async function machine(options: { maxBytes?: number; adds?: object } = {}) {
-  const base = await tempRoot('release-history-wire-');
-  const root = path.join(base, 'release-history');
-  const service = await startResidentNodeReadService({
-    socketPath: path.join(base, 'resident.sock'),
-    httpSocketPath: path.join(base, 'observation.sock'),
-    handlers: {
-      snapshot: never,
-      failures: never,
-      targets: never,
-      observations: never,
-      plane: never,
-      ports: never,
-      routes: never,
-      databases: never,
-      receipt: never,
-      log: never,
-      nodeReleaseHistory: (question) => readNodeReleases(question, root, options),
-    },
-  });
-  const client: NodeReadOnlyClient = createNodeReadOnlyClient({
-    delivery: createNodeObservationWireDelivery({
-      target: 'node-1',
-      client: {
-        stream: () => {
-          throw new Error('a page is not a stream');
-        },
-        invokeService: async (call) => {
-          const reply = await fetch(
-            `http://node.invalid${NODE_OBSERVATION_INGRESS_PATH}`,
-            {
-              unix: service.httpSocketPath,
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                v: 1,
-                id: crypto.randomUUID(),
-                caller: 'phone',
-                service: NODE_OBSERVATION_SERVICE,
-                revision: NODE_OBSERVATION_REVISION,
-                operation: call.operation,
-                payload: call.payload,
-              }),
-            },
-          );
-          const body = z
-            .looseObject({ result: z.looseObject({}).optional() })
-            .parse(await reply.json());
-          return {
-            v: LOCAL_API_VERSION,
-            traceId: crypto.randomUUID(),
-            outcome: {
-              status: 'response',
-              delivery: 'received',
-              httpStatus: reply.status,
-              payload: JSON.stringify(
-                body.result && options.adds
-                  ? { ...body, result: { ...body.result, ...options.adds } }
-                  : body,
-              ),
-            },
-          };
-        },
-      },
-    }),
-  });
-  return {
-    root,
-    ask: async (
-      question: NodeReleaseHistoryReadInput,
-    ): Promise<NodeReleaseHistoryPage> => {
-      const answer = await readReleaseHistoryPage(client, question);
-      if (answer.status !== 'ok') throw new Error(JSON.stringify(answer));
-      return answer.data;
-    },
-    [Symbol.asyncDispose]: () => service.close(),
-  };
-}
+  at,
+  deployed,
+  keep,
+  machine,
+  release,
+} from './fixtures/release-history-machine.ts';
 
 const versions = (page: NodeReleaseHistoryPage) =>
   page.releases.map(({ version }) => version);
@@ -201,6 +43,8 @@ test('publications and deployments of a machine are read a page at a time over S
   for (const question of [
     { cursor, after: null },
     { node: 'node-2', allNodes: true },
+    { node: 'node-2', copies: true },
+    { allNodes: true, copies: true },
     { cursor: 'anything' },
   ])
     await expect(node.ask(question)).rejects.toBeInstanceOf(z.ZodError);
@@ -278,7 +122,7 @@ test('a node that says more than this reader knows is still read over StitchWire
   expect((await node.ask({})).total).toBe(1);
 });
 
-test('a large after page uses the node-change index without a temp B-tree and upgrades format 1', async () => {
+test('a page of the list and of the changes is read off an index, never sorted, also after an upgrade of format 1', async () => {
   await using node = await machine({ maxBytes: 384 * 1024 });
   const bigNote = 'x'.repeat(11_000);
   const all = Array.from({ length: 210 }, (_, index) =>
@@ -295,35 +139,46 @@ test('a large after page uses the node-change index without a temp B-tree and up
   );
   await keep(node.root, all.slice(0, 200));
 
-  const explain = () =>
-    readReleaseHistory(node.root, (database) =>
-      database
-        .query(
-          "EXPLAIN QUERY PLAN SELECT number, started, changed, release FROM releases WHERE node = '' AND changed > ? ORDER BY changed LIMIT ?",
-        )
-        .values(10, 201)
-        .map((row) => String(row[3] ?? '')),
-    );
+  const explain = async () =>
+    (
+      await readReleaseHistory(node.root, (database) =>
+        [
+          `node = '' AND changed > 10 ORDER BY changed`,
+          `${releasesHere(database)} AND changed > 10 ORDER BY changed`,
+          `${releasesHere(database)} ORDER BY started DESC, number DESC`,
+        ].flatMap((asked) =>
+          database
+            .query(
+              `EXPLAIN QUERY PLAN SELECT number, started, changed, release FROM releases WHERE ${asked} LIMIT 201`,
+            )
+            .values()
+            .map((row) => String(row[3] ?? '')),
+        ),
+      )
+    )?.join('\n');
   const plan = await explain();
-  expect(plan?.join('\n')).toContain('releases_by_node_change');
-  expect(plan?.join('\n')).not.toContain('TEMP B-TREE');
+  expect(plan).toContain('releases_by_node_change');
+  expect(plan).toContain('releases_here_by_change');
+  expect(plan).toContain('releases_here_by_time');
+  expect(plan).not.toContain('TEMP B-TREE');
 
   const first = await node.ask({ after: null, limit: 200 });
   expect(first.releases.length).toBe(200);
   expect(first.total).toBe(200);
 
-  /* Simulate an older format-1 database without releases_by_node_change, then verify migration. */
+  /* An older format-1 database without these indexes, then its upgrade. */
   const db = new Database(path.join(node.root, 'releases.sqlite'));
   try {
-    db.run('DROP INDEX releases_by_node_change');
+    for (const index of ['by_node_change', 'here_by_change', 'here_by_time'])
+      db.run(`DROP INDEX releases_${index}`);
+    db.run('ALTER TABLE releases DROP COLUMN here');
+    db.run('DROP TABLE launched');
     db.run('PRAGMA user_version = 1');
   } finally {
     db.close();
   }
   await keep(node.root, all.slice(200));
-  const upgradedPlan = await explain();
-  expect(upgradedPlan?.join('\n')).toContain('releases_by_node_change');
-  expect(upgradedPlan?.join('\n')).not.toContain('TEMP B-TREE');
+  expect(await explain()).toBe(plan);
   const tail = await node.ask({ after: first.mark, limit: 200 });
   expect(tail.releases.length).toBe(10);
 });

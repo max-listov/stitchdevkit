@@ -4,7 +4,7 @@ description: One function that turns the text of a task into a card, a reader th
 type: architecture
 status: active
 created: 2026-12-24 17:58 +04:00
-updated: 2026-12-29 05:52 +04:00
+updated: 2027-01-01 02:51 +04:00
 participants:
   - role: authored
     harness: Claude Code
@@ -104,6 +104,9 @@ its own passes only those. What a card cannot know comes from the caller: `now`,
 | `released` | the task before it is closed, and everything required is published; an event whose `until` has passed |
 | `unknown` | the task before it was not found, the reference names no task, the publication is not known, or the entry cannot be read |
 
+`publicationOf` is answered from the release history
+([task-result-publication.md](./task-result-publication.md#answered-by-the-release-history)).
+
 A term on a person or a session is a wish, so it releases nothing. A date in `until` lasts through that
 day in UTC. A task in `done` or `icebox` waits for nothing.
 
@@ -116,7 +119,8 @@ day in UTC. A task in `done` or `icebox` waits for nothing.
 | `new <name> --title … --description … --category … --priority …` | writes a dated and signed task into `inbox`, its text from `--text <file>` or `--text -` | the backlog check would refuse the text |
 | `take <task>` | → `in-progress`; its `waiting-on` goes, and so do `defrost` and `because` of a frozen task | another session does it (`--take-over` when that one gave it up) |
 | `hold <task> --for <who>:<what>` or `--after <task>` | → `planned`, with the reason in `waiting-on` or `depends-on` | no reason is given |
-| `done <task>` | → `done`, with `completed` | an item or a step under it is open, in any section; or the backlog check would refuse the closed text. Each is named |
+| `done <task>` | → `done`, with `completed`; its `waiting-on` and `checked-by` go | an item or a step under it is open, in any section; or the backlog check would refuse the closed text. Each is named |
+| `written <task> [<item> <how>]…` | → `done` with nothing ticked: its open acceptance goes word for word into the [common list](#one-list-of-checks-for-a-batch) | an item of the plan is open, or nobody said what proves an item. Neither file changes then |
 | `freeze <task> --reason … --until …` | → `icebox`, with `because` and `defrost` | one of the two is missing |
 | `check <task> --run <label>` | leaves it in `in-progress` and writes `checked-by`: its code is written and waits for that run | the task is not in work, or a named item is closed |
 | `settle`, `delivered` | the result of ended runs, and what is installed: the two sections below | |
@@ -138,7 +142,7 @@ of the project the command runs in. A new one goes to the private working checko
   cannot be told apart: `show` says so, and `tick` and `done` are refused.
 - **Live numbers become words** when a task is closed: what each is now, without its link
   ([document-media.md](./document-media.md#live-numbers)).
-- **A move puts the fields of the header** in the order the repository declares.
+- **A move puts the fields of the header** in the order the repository declares. Every command leaves `title` first, `description` second and the number [last](document-id.md#the-order-of-a-header).
 - The Git index is not touched. Exit code 1 is a refusal, 2 a command that was not understood; `--json` prints
   `devkit-task/v1`.
 
@@ -175,8 +179,9 @@ checked-by:
 `taskWorkState` answers `checking` when every open item of the task waits for a run, `returned` when one of the
 runs failed, and `writing` otherwise. A task that is `checking` is outside `maxInProgressPerAddress`.
 
-When a `devkit run` of that label ends, it finds the tasks of the project it runs in that wait for it. Nobody
-lists them in `--task`.
+When a `devkit run` of that label ends, it finds the tasks of its project that wait for it. Nobody lists them in
+`--task`. They are looked for where the machine keeps the project (`devkit projects`), so a run in a copy of the tree
+finds them by its `--project`. A project named so and found nowhere is said as `task-project-not-found`.
 
 | The run | The task |
 |---|---|
@@ -190,10 +195,69 @@ lists them in `--task`.
 - **Parts** are steps of the run. One that counts its steps by lines passes a step as soon as the next begins, so a
   program that goes on after a failure names it with `--progress-failed <regexp>`. Without it a failed run
   proves no part.
+- **One delivery in several runs.** Parts that passed in different runs of the label count together when the runs name
+  the same delivery (`devkit run --delivery`). Each part is asked of the newest of them that reached it. A board gets
+  the same answer from `answerCheck(check, runs)`.
+- **An item closed by hand** waits for no run: `checkedBy` of the card leaves it out, and `devkit task tick` removes it
+  from the header.
 - **Two runs for one item** close it together: it is ticked by the last of them, with both as evidence.
 - **A run that ended unseen**, killed or started by a program and not by `devkit run`, is read by
   `devkit task settle`. It may be called at any time and writes no answer twice.
 - The records of runs are those of the machine, so the tasks have to lie in a checkout on it.
+
+### One list of checks for a batch
+
+Several sessions write in one repository and one of them checks it ([a batch](./shared-run-admission.md#one-session-starts-the-runs-of-a-batch)).
+A task is closed when its code is written, and what is still to be checked lies in one task whose acceptance is the
+list of all of it:
+
+```bash
+devkit task written fix-the-row a1 run:app-check/names a2 "drag the edge of the window" a3 "after:the installed app shows it"
+```
+
+```markdown
+- [ ] The row keeps its width while the window is resized.
+  From: `2026-01-31-fix-the-row.md`, a1, `node:session#a1b2c3d4`, 2026-01-31 10:00:05 +02:00
+  Check: `run:app-check/names`
+```
+
+- **The list** is the one the open batch names (`devkit batch open --list`), or `--to <task>`. It lies in the repository
+  of the task. The words before each value are those of `rules.vocabulary` (`checkList`).
+- **What proves an item** is said for every open item: words, a run as `run:<label>`, its parts as
+  `run:<label>/<part>,<part>`, another project's as `run:<label>@<project>`. `--run <label>` answers for the items that
+  are not named, and a run in `checked-by` of the task answers for its own.
+- **`after:`** before it says that it is seen only when the release is out. Such an item does not hold a release.
+- **In the task** the item becomes a moved line that names the list. No box is ticked.
+- **Several sessions at once** wait for each other on the lock of the list. A command that is given again writes nothing
+  twice. When the task cannot be closed, its items are taken out of the list again.
+
+When a `devkit run` ends, its answer goes into the list as it goes into a task that waits for it:
+
+| The run | The item |
+|---|---|
+| every run it names passed | ticked, with the label, the time and the id of the run |
+| it failed | open, with what the run said. The output names it under the session that wrote the code. DevKit sends no letters |
+| it failed after an earlier one passed | open again: the last round counts |
+| its sources are older than the item, or it did not reach the part | nothing |
+
+An item ticked by hand is somebody's word, and no run takes it back.
+
+### A release waits for the list
+
+`devkit task shippable [<list>]` answers whether the list lets the tree of this directory out. Exit code 1 names what
+holds it (`check-list-open`):
+
+- an open item, except one for after the release: those are only counted;
+- an item proven by a run of another tree of this repository. The run keeps a digest of the files, so a commit
+  between the check and the release changes nothing and an edit does;
+- an item whose run this machine does not know.
+
+Items proven by runs of other repositories of the project are counted apart, because their tree is not the one released.
+The `tag` stage of [a library](./release-library.md#the-stages) asks the same of every open batch of its repository.
+A project with a release of its own runs the command before it makes a tag.
+
+The list has to lie in another repository than the released tree, such as the private working one. A result written into
+the tree would make it another tree than the one that was checked: `check-list-in-released-tree`.
 
 ### What is installed
 

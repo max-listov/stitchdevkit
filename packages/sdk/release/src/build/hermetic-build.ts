@@ -4,11 +4,11 @@ import { orNullWhenAbsent, readTextOrNull } from '../../../src/fs-presence.ts';
 import { compareCodeUnits } from '../artifact/artifact-path.ts';
 import { walkOutputTree } from '../artifact/output-tree-walk.ts';
 import { assertPortableArtifactFileBudget } from '../artifact/portable-artifact-limits.ts';
+import { unboundedBuildClasses } from './build-bounds.ts';
 import {
   type BuildBound,
   DEFAULT_HERMETIC_BUILD_BOUNDS,
-  unboundedBuildClasses,
-} from './build-bounds.ts';
+} from './build-bounds-contract.ts';
 import {
   assertDeclaredBuildData,
   type BuildDataDeclaration,
@@ -56,7 +56,7 @@ import { BUILD_IN_PLACE_BOUNDARY, type BuildMode } from './build-mode.ts';
  * promise. Returning a word as strong as `hermetic` while listing nothing would
  * be claiming a guarantee we do not give.
  */
-export const BUILD_UNBOUNDED: readonly string[] = [
+const BUILD_UNBOUNDED: readonly string[] = [
   'clock and timezone',
   'toolchain versions beyond the declared runtime',
   'files outside the candidate that the build may read',

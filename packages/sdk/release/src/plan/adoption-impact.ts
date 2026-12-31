@@ -5,7 +5,8 @@ import {
 } from '../../../src/accountability/schemas.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
 import { ReleaseOriginManifestSchema } from '../../../src/release-origin-contract.ts';
-import { canonicalRepositoryPath, readGitText } from '../system/repository-path.ts';
+import { canonicalRepositoryPath } from '../system/canonical-repository-path.ts';
+import { readGitText } from '../system/repository-path.ts';
 import {
   type AdoptionArtifactPaths,
   lockFileIsManaged,

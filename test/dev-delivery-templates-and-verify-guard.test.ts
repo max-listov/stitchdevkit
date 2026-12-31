@@ -51,6 +51,7 @@ function makeHolder(overrides: Partial<NodeQueueHolder> = {}): NodeQueueHolder {
 
 function makeWaiter(overrides: Partial<NodeQueueWaiter> = {}): NodeQueueWaiter {
   return {
+    id: null,
     waitId: randomUUID(),
     position: 1,
     label: 'queued-verify',

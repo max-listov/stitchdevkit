@@ -16,6 +16,7 @@ import {
 import { ReleaseContentSchema } from '../release/content-contract.ts';
 import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
 import { appendPublicationEvent } from './observation.ts';
+import { publicationProgressFromEnvironment } from './parts-contract.ts';
 import { publicationFailureDetail } from './projection.ts';
 import { publisherFromEnvironment } from './publisher-process.ts';
 
@@ -134,7 +135,8 @@ export async function runPublicationObserve(input: {
     options['--cwd'] === undefined
       ? undefined
       : path.resolve(nodeOption(z.string().min(1).max(4096), options, '--cwd'));
-  const publisher = publisherFromEnvironment(input.environment ?? Bun.env);
+  const environment = input.environment ?? Bun.env;
+  const publisher = publisherFromEnvironment(environment);
   const record = await appendPublicationEvent({
     root,
     run: {
@@ -201,6 +203,7 @@ export async function runPublicationObserve(input: {
       ...(options['--detail'] === undefined
         ? {}
         : { detail: publicationFailureDetail(String(options['--detail'])) }),
+      ...publicationProgressFromEnvironment(environment),
     },
   });
   write(JSON.stringify({ schema: 'publication-observed/v1', cursor: record.cursor }));

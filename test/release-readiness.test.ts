@@ -91,6 +91,41 @@ async function publishedSuite(version: string): Promise<string> {
 }
 
 describe('release readiness', () => {
+  test('refuses notes that the record of a release cannot hold, by one unit or by all of them', async () => {
+    const root = await publishedSuite('1.2.3');
+    const unit = (id: string) => ({
+      id,
+      kind: 'package',
+      manifest: 'package.json',
+      changelog: 'packages/sdk/CHANGELOG.md',
+      tagPrefix: 'v',
+      shippingPaths: ['packages'],
+      targets: ['linux-x64'],
+      members: [],
+      zeroMajorBreaking: 'minor',
+    });
+    const refusalOf = async (units: number, characters: number) => {
+      await writeFile(
+        path.join(root, 'package.json'),
+        JSON.stringify({
+          version: '1.2.4',
+          releaseUnits: ['one', 'two'].slice(0, units).map(unit),
+        }),
+      );
+      await writeFile(
+        path.join(root, 'packages/sdk/CHANGELOG.md'),
+        `# Changelog\n\n## 1.2.4 — 2026-08-21\n\nAdd the fresh release summary and changelog checks.\n\n### Added\n\n- ${'word '.repeat(characters / 5)}\n`,
+      );
+      const readiness = await inspectReleaseReadiness(root);
+      expect(releaseReadinessFailed(readiness)).toBe(readiness.tooLongNotes !== null);
+      return describeReleaseReadiness(readiness).join('\n');
+    };
+    expect(await refusalOf(1, 30_000)).toContain('unpublished and described');
+    expect(await refusalOf(2, 30_000)).toContain('unpublished and described');
+    expect(await refusalOf(1, 33_000)).toContain('takes 32768');
+    expect(await refusalOf(2, 32_600)).toContain('for 2 release unit(s)');
+  });
+
   test('accepts a version nobody has published yet', async () => {
     const root = await publishedSuite('1.2.3');
     await writeFile(path.join(root, 'package.json'), '{"version":"1.3.0"}\n');

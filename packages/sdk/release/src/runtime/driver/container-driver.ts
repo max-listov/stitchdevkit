@@ -171,8 +171,44 @@ export function createContainerRuntimeAdapter(input: {
    * break the first time the driver changed. The engine is asked instead, and its
    * stamp is mapped into the same opaque token every other kind hands out.
    */
-  const readLog: RuntimeTargetAdapter<ContainerTarget>['readLog'] = async (request) =>
-    readContainerLog({
+  const readLog: RuntimeTargetAdapter<ContainerTarget>['readLog'] = async (request) => {
+    const engine = [command(request.target), ...scope(request.target)] as const;
+    const { containerId } = request.target;
+    request.onSource?.({
+      files: [],
+      commands: [
+        {
+          ...(request.stream === 'combined'
+            ? {}
+            : { channel: request.stream === 'out' ? 'stdout' : 'stderr' }),
+          argv: (since) => [
+            ...engine,
+            'logs',
+            '--follow',
+            '--since',
+            String(since),
+            containerId,
+          ],
+        },
+        /* The first one ends with the container; its next start is what brings it back. */
+        {
+          channel: 'stdout',
+          argv: (since) => [
+            ...engine,
+            'events',
+            '--since',
+            String(since),
+            '--filter',
+            `container=${containerId}`,
+            '--filter',
+            'event=start',
+            '--format',
+            '{{.Time}}',
+          ],
+        },
+      ],
+    });
+    return readContainerLog({
       query: {
         command: input.command,
         engineCommand: command(request.target),
@@ -189,6 +225,7 @@ export function createContainerRuntimeAdapter(input: {
         ? {}
         : { declaredSecretNames: request.declaredSecretNames }),
     });
+  };
   return createDelegatedManagerAdapter({
     nodeId: input.nodeId,
     bootId: input.bootId,

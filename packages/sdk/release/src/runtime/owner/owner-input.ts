@@ -67,6 +67,21 @@ export interface RuntimeOwnerInput {
     },
     signal: AbortSignal,
   ) => Promise<RuntimeTargetLogSlice>;
+  /** The pages of `targetLogs`, each when the log has something new; the caller bounds how many it holds. */
+  followTargetLogs?: (
+    input: {
+      caller: string;
+      definitionId?: string | undefined;
+      actionId?: string | undefined;
+      observationId?: string | undefined;
+      stream: RuntimeTargetLogStream;
+      after?: string | undefined;
+      from?: 'start' | 'end' | undefined;
+      maxBytes: number;
+      maxLines: number;
+    },
+    signal: AbortSignal,
+  ) => AsyncIterable<RuntimeTargetLogSlice>;
   externalClose?: RuntimeExternalCloseOwner;
   /**
    * The long work this node was declared able to run, if any.

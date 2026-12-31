@@ -8,6 +8,7 @@ import {
 } from '../../../src/run-times.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
+import { percent } from '../run/compressor-hold.ts';
 import { type NodeRunHistory, readNodeRunHistory } from '../run/run-history.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 import { actorName, minuteOf, rows } from './history-table.ts';
@@ -88,15 +89,22 @@ const waitedOf = ({ queuedAt, startedAt }: RunTime): string =>
     ? '-'
     : formatRunSeconds(Math.max(0, Date.parse(startedAt) - Date.parse(queuedAt)));
 
-const titleOf = ({ label, project }: NodeRunHistory): string =>
-  `${label} · ${project ?? 'no project'}`;
+const titleOf = ({ label, project, repository }: NodeRunHistory): string =>
+  `${label} · ${project ?? 'no project'}${repository === null ? '' : ` · ${repository}`}`;
 
 const usualOf = (usual: UsualRunTime | null): string =>
   usual === null ? 'too few runs' : formatRunSeconds(usual.durationMs);
 
 function describeLabel(history: NodeRunHistory): string[] {
-  const { usual, runs, totalRuns, unreadable, oldestStartedAt, olderMayBeDropped } =
-    history;
+  const {
+    usual,
+    runs,
+    totalRuns,
+    unreadable,
+    oldestStartedAt,
+    olderMayBeDropped,
+    flakes,
+  } = history;
   return [
     `${titleOf(history)}: ${totalRuns} run(s) since ${minuteOf(oldestStartedAt)}${olderMayBeDropped ? ', earlier ones may have been dropped' : ''}`,
     usual === null
@@ -126,26 +134,40 @@ function describeLabel(history: NodeRunHistory): string[] {
           `${minuteOf(run.finishedAt)} ${sanitizeTerminalText(describeUndeclaredResource(used))}`,
       ),
     ),
+    ...runs.flatMap(({ finishedAt, compressedMemory }) =>
+      compressedMemory?.stoppedAt === undefined
+        ? []
+        : [
+            `${minuteOf(finishedAt)} the run was stopped to keep the machine up: ${percent(compressedMemory.stoppedAt)} of the room for compressed memory was taken`,
+          ],
+    ),
+    ...(flakes.length > 0
+      ? [
+          `flakes: ${flakes.length} run(s) ended otherwise than the last one on the same files, the last of them ${flakes[0]?.status} at ${minuteOf(flakes[0]?.at ?? '')}`,
+        ]
+      : []),
     ...(unreadable > 0 ? [`${unreadable} kept line(s) could not be read`] : []),
   ];
 }
 
 function describeLabels(histories: readonly NodeRunHistory[]): string[] {
   return rows([
-    ['label', 'project', 'runs', 'usual', 'last', 'ended'],
-    ...histories.flatMap(({ label, project, totalRuns, usual, runs: [last] }) =>
-      last === undefined
-        ? []
-        : [
-            [
-              label,
-              project ?? '-',
-              String(totalRuns),
-              usualOf(usual),
-              `${formatRunSeconds(last.durationMs)}${last.status === 'passed' ? '' : ` ${last.status}`}`,
-              minuteOf(last.finishedAt),
+    ['label', 'project', 'repository', 'runs', 'usual', 'last', 'ended'],
+    ...histories.flatMap(
+      ({ label, project, repository, totalRuns, usual, runs: [last] }) =>
+        last === undefined
+          ? []
+          : [
+              [
+                label,
+                project ?? '-',
+                repository ?? '-',
+                String(totalRuns),
+                usualOf(usual),
+                `${formatRunSeconds(last.durationMs)}${last.status === 'passed' ? '' : ` ${last.status}`}`,
+                minuteOf(last.finishedAt),
+              ],
             ],
-          ],
     ),
   ]);
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import type { EpochsDeclarationSchema } from '../src/epochs/baseline-contract.ts';
+import type { EpochsDeclarationSchema } from '../src/epochs/declaration-contract.ts';
 import { runReleaseProjectCommand } from '../src/release/project-command.ts';
 import { releaseCommandHalf } from '../src/release/project-command-half.ts';
 import { createEpochProject } from './epochs-project-fixture.ts';

@@ -14,7 +14,7 @@ import { NodeUpdateSourceSchema } from '../node/update/contract.ts';
 import {
   ReleaseLifecycleTopicSchema,
   ReleaseLifecycleTransportSchema,
-} from '../release/lifecycle-notification.ts';
+} from '../release/lifecycle-topic.ts';
 import { RuntimeInventoryPolicySchema } from '../runtime/owner/installation-contract.ts';
 import { RuntimeOwnerServiceSchema } from '../runtime/owner/owner-declaration.ts';
 import { fileParseMemo } from '../system/file-parse-memo.ts';

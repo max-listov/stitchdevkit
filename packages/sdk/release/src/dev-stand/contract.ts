@@ -36,6 +36,7 @@ import {
   DevStandScheduledRunSchema,
   scheduledDevStandRoleIssues,
 } from './scheduled-role.ts';
+import { isForbiddenShellExecutable } from './shell-executable.ts';
 
 const DEFAULT_DEV_STAND_SLICE = 'dev-stands.slice';
 
@@ -50,19 +51,6 @@ const BUILT_IN_SLICES: ReadonlySet<string> = new Set([
   'user.slice',
   'machine.slice',
   'root.slice',
-]);
-
-const FORBIDDEN_SHELL_EXECUTABLES: ReadonlySet<string> = new Set([
-  'sh',
-  'bash',
-  'dash',
-  'zsh',
-  'fish',
-  'ksh',
-  'csh',
-  'tcsh',
-  'ash',
-  'env',
 ]);
 
 /** Schema of typed refusal codes produced by the DEV stand declaration, reconciler, and CLI. */
@@ -106,12 +94,6 @@ export class DevStandRunnerRefusal extends Error {
     super(options?.preserveMessage ? message : `${code}: ${message}`, options);
     this.name = 'DevStandRunnerRefusal';
   }
-}
-
-/** Whether the basename of `executablePath` names a forbidden shell interpreter or `env`. */
-export function isForbiddenShellExecutable(executablePath: string): boolean {
-  const base = path.posix.basename(executablePath).toLowerCase();
-  return FORBIDDEN_SHELL_EXECUTABLES.has(base);
 }
 
 function hasControlOrTrailingBackslash(value: string): boolean {

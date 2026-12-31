@@ -206,7 +206,7 @@ describe('a package preview pins every copy of its package', () => {
     expect(await readFile(path.join(kept, 'package.json'), 'utf8')).toBe(manifest);
   });
 
-  test('a lockfile a test keeps as its input stops nothing, and one of a root that declares it is named before the install', async () => {
+  test('a package a test keeps as its input is left as it is, and an unreadable lockfile elsewhere is named before the install', async () => {
     const root = await consumer();
     const fixture = path.join(root, 'tests/fixtures/app-a');
     await mkdir(fixture, { recursive: true });
@@ -221,9 +221,20 @@ describe('a package preview pins every copy of its package', () => {
     const { receipt } = await previewKit(root, 'beside-a-fixture');
     expect(await inspectPackagePreviews(root)).toEqual([{ status: 'intact', receipt }]);
 
-    /* The same file under a manifest that declares the kit: nothing could be proved there. */
+    /* It declares the kit now, and it is still only what a test reads. */
     const declared = JSON.stringify({ name: 'app-a', dependencies: { [KIT]: '0.1.0' } });
     await writeFile(path.join(fixture, 'package.json'), declared);
+    const lock = await readFile(path.join(fixture, 'bun.lock'), 'utf8');
+    const { skipped } = await previewKit(root, 'beside-a-declaring-fixture');
+    expect(skipped).toEqual(['tests/fixtures/app-a/package.json']);
+    expect(await readFile(path.join(fixture, 'package.json'), 'utf8')).toBe(declared);
+    expect(await readFile(path.join(fixture, 'bun.lock'), 'utf8')).toBe(lock);
+
+    /* The same two files where a program is installed: nothing could be proved there. */
+    const apart = path.join(root, 'tools/app-a');
+    await mkdir(apart, { recursive: true });
+    await writeFile(path.join(apart, 'package.json'), declared);
+    await writeFile(path.join(apart, 'bun.lock'), lock);
     const before = await readFile(path.join(root, 'package.json'), 'utf8');
     for (const confirm of [false, true]) {
       await expect(
@@ -234,10 +245,10 @@ describe('a package preview pins every copy of its package', () => {
           treeSource: SOURCE,
         }),
       ).rejects.toThrow(
-        'package-preview-lock-unreadable: tests/fixtures/app-a/bun.lock does not read as a bun.lock (shape)',
+        'package-preview-lock-unreadable: tools/app-a/bun.lock does not read as a bun.lock (shape)',
       );
       expect(await readFile(path.join(root, 'package.json'), 'utf8')).toBe(before);
-      expect(await readFile(path.join(fixture, 'package.json'), 'utf8')).toBe(declared);
+      expect(await readFile(path.join(apart, 'package.json'), 'utf8')).toBe(declared);
     }
   });
 

@@ -90,13 +90,19 @@ export async function waitsOnMemory(
 }
 
 /** A wait this long is told by its first changes; what comes after them is not known. */
-const MOST_WAITS = 200;
+export const MOST_WAITS = 200;
 
-/** Keeps what a run waited for, from its first ask to its place. */
-export function createWaitLog(now: () => number = Date.now) {
+type KeptWait = WaitsOn & { from: number };
+
+/** Keeps what a run waited for, from its first ask to its place; `before` is what it knew when it slept. */
+export function createWaitLog(
+  now: () => number = Date.now,
+  before: readonly KeptWait[] = [],
+) {
   const began = now();
-  const waits: (WaitsOn & { from: number })[] = [];
+  const waits: KeptWait[] = [...before];
   return {
+    kept: (): readonly KeptWait[] => waits,
     /** The answer to an ask; without `on` nothing new was learnt, and the wait goes on as it was. */
     waits(on?: WaitsOn): void {
       const last = waits.at(-1);
@@ -149,9 +155,9 @@ const heldBy = ({ id, label, project }: NodeQueueHolder): Holder => ({
  */
 export function waitsNow(queue: Queue, waiter: NodeQueueWaiter, now: Date): RunWait[] {
   const wanted = waiter.waitingForResource;
-  const holding = queue.holders.filter(({ id, shortPlace }) =>
+  const holding = queue.holders.filter(({ id, shortPlace, resourcePlace }) =>
     wanted === undefined
-      ? !shortPlace
+      ? !shortPlace && resourcePlace !== true
       : wanted.holder.kind === 'run' && wanted.holder.id === id,
   );
   const full = wanted !== undefined || holding.length >= queue.concurrentRuns;

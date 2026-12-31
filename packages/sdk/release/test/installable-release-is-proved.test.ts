@@ -65,6 +65,8 @@ const SEEN: Record<InstallerDefect, ProductInstallerCheck['id'][]> = {
   /* The command of a clean machine: it starts where the runtime is on PATH, and nowhere else. */
   'runtime-by-name': ['bare-terminal'],
   'takes-any-file': ['foreign-command'],
+  /* A curl that ends with 0 after a 404: what was not downloaded is blamed on the signature. */
+  'trusts-exit-code': ['refused-download'],
 };
 
 /**
@@ -76,7 +78,7 @@ const TOGETHER: ReadonlyArray<readonly InstallerDefect[]> = [
   ['no-report'],
   ['no-reason', 'not-atomic', 'one-signature-only', 'runtime-by-name'],
   ['no-signature-check', 'downgrades', 'mkdir-lock', 'ignores-version', 'takes-any-file'],
-  ['no-checksum-check', 'no-lock'],
+  ['no-checksum-check', 'no-lock', 'trusts-exit-code'],
 ];
 
 describe('the proof of an installer', () => {
@@ -116,7 +118,7 @@ describe('the proof of an installer', () => {
     expect(proved.exitCode, proved.stderr).toBe(1);
     const proof = ProductInstallerProofSchema.parse(JSON.parse(proved.stdout));
     expect(proof.ok).toBe(false);
-    expect(proof.checks).toHaveLength(17);
+    expect(proof.checks).toHaveLength(18);
     for (const check of proof.checks)
       expect(check).toMatchObject({
         outcome: 'not-run',
@@ -156,7 +158,7 @@ describe('the proof of an installer', () => {
     /* What had no chance to run is named, not left out. */
     const silent = proofs.find(({ defects }) => defects.includes('no-report'))?.proof;
     expect(silent?.checks.filter(({ outcome }) => outcome === 'not-run')).toHaveLength(
-      16,
+      17,
     );
   });
 });

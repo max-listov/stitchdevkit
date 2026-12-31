@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createServiceIngress, LOCAL_API_VERSION } from '@stitchwire/client';
+import { LOCAL_API_VERSION } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { createHandler } from 'stitchkit/server';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { Actor } from '../../src/actor.ts';

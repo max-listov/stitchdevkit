@@ -121,7 +121,11 @@ export class ProofHome {
    */
   async install(
     release: ProofRelease,
-    options: StopOptions & { readonly version?: string } = {},
+    options: StopOptions & {
+      readonly version?: string;
+      /** Let the installer ask the web, as a person without a folder does. */
+      readonly download?: boolean;
+    } = {},
   ): Promise<InstallerRun> {
     return await this.#run(
       [
@@ -132,8 +136,7 @@ export class ProofHome {
         this.publicKeyFile,
         '--no-install-bun',
         '--json',
-        '--from',
-        release.folder,
+        ...(options.download ? [] : ['--from', release.folder]),
       ],
       options,
     );

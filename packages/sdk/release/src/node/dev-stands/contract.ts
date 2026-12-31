@@ -20,6 +20,8 @@ export interface DevStandRoleDeclaration {
   id: string;
   unit: string;
   workingDirectory?: string;
+  /** How the unit runs Next.js, where its command says so: developing, or serving a finished build. */
+  nextMode?: 'dev' | 'build';
   stopTimeoutMs: number;
   startTimeoutMs: number;
 }

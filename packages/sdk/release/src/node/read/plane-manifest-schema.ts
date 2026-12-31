@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ReleaseVersionSchema } from '../../../../src/release-version.ts';
 import { UtcInstantSchema } from '../../../../src/wire-primitives.ts';
-import { ReleaseLifecycleTopicSchema } from '../../release/lifecycle-notification.ts';
+import { ReleaseLifecycleTopicSchema } from '../../release/lifecycle-topic.ts';
 import { NodeReleaseLifecycleBindingEvidenceSchema } from '../release/lifecycle-binding-schema.ts';
 
 /**

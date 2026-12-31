@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createServiceIngress, serviceCaller } from '@stitchwire/client';
+import { createServiceIngress, serviceCaller } from '@stitchwire/client/server';
 import { createHandler, implement } from 'stitchkit/server';
 import { z } from 'zod';
 import {

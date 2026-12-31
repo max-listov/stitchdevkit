@@ -51,6 +51,30 @@ export function defineNodeSettings(input: {
         changes:
           'How many runs known to take up to 3 minutes may work beside the full places, and go before long ones in the queue. 0: they wait in turn',
       },
+      'short-place-cores': {
+        schema: NODE_SETTING_SCHEMAS['short-place-cores'],
+        default: 1.5,
+        changes:
+          'From how many processors on average a short run takes no place beside the full ones; it still goes before the long runs. 0: every short run may take it',
+      },
+      'load-limit': {
+        schema: NODE_SETTING_SCHEMAS['load-limit'],
+        default: 4,
+        changes:
+          'From what load average for each processor a new run waits while another one works. 0: the load is not asked',
+      },
+      'swap-limit': {
+        schema: NODE_SETTING_SCHEMAS['swap-limit'],
+        default: 0,
+        changes:
+          'From how many gigabytes of used swap a new run waits while another one works and the machine still writes to swap. 0: the swap is not asked',
+      },
+      'run-memory-limit': {
+        schema: NODE_SETTING_SCHEMAS['run-memory-limit'],
+        default: 0,
+        changes:
+          'How many gigabytes the processes of one run may hold before it is stopped, or what its --memory-mb names when that is more. macOS only: elsewhere run-budget holds it. 0: no run is stopped',
+      },
       'delivery-wait-limit': {
         schema: NODE_SETTING_SCHEMAS['delivery-wait-limit'],
         default: DELIVERY_WAIT_LIMIT_MINUTES,
@@ -186,6 +210,23 @@ export function defineNodeSettings(input: {
         default: [],
         changes:
           'The domains a project may take a free name in by itself: `devkit setup` gives it that name with a certificate. Opening one agrees to the terms of the certificate authority for its names',
+      },
+      'take-releases-from': {
+        schema: NODE_SETTING_SCHEMAS['take-releases-from'],
+        default: {},
+        changes:
+          'The machines whose releases this one keeps copies of, by their StitchWire name, each with the topic it announces releases on. The copies stay when the machine is gone',
+      },
+      'work-backup': {
+        schema: NODE_SETTING_SCHEMAS['work-backup'],
+        changes:
+          'Where `devkit backup` keeps the encrypted copy of the unpublished work of this machine, the age key that opens it, and how much it may hold',
+      },
+      'work-backup-leave-out': {
+        schema: NODE_SETTING_SCHEMAS['work-backup-leave-out'],
+        default: {},
+        changes:
+          'The folders of projects `devkit backup` does not copy, by their path in the folder of the projects, and why',
       },
       'traffic-switch': {
         schema: NODE_SETTING_SCHEMAS['traffic-switch'],

@@ -4,7 +4,7 @@ description: Single devkit binary replacing the 12 legacy devkit-* commands, wit
 type: architecture
 status: active
 created: 2026-12-09 20:17 +04:00
-updated: 2026-12-28 22:14 +04:00
+updated: 2026-12-30 19:22 +04:00
 ---
 
 # Unified `devkit` CLI
@@ -15,10 +15,12 @@ StitchDevKit ships a single CLI binary — `devkit` — in `packages/sdk/package
 
 - **Project lifecycle:** `setup`, `deploy`, `releases`, `rollback`, `env`, `bind`, `explain`, `check`, `launch-diff`, `release`
 - **Local development & standalone processes:** `dev`, `process`, `run`, [`delivery`](./delivery-stages.md)
-- **Repository quality & dependencies:** `doctor`, [`doc`](./document-media.md#cli-commands-devkit-doc), `verify`, [`site`](./site-verification.md), [`installable`](./installable-release.md), `quality`, [`projects`](./passport.md#from-a-machine-to-all-its-projects), `vendored`, `artifact-gate`, `land`, `deps`, [`prisma`](./prisma-generation.md)
+- **Repository quality & dependencies:** `doctor`, [`doc`](./document-media.md#cli-commands-devkit-doc), [`evidence`](./task-evidence.md#commands), `verify`, [`site`](./site-verification.md), [`installable`](./installable-release.md), `quality`, [`projects`](./passport.md#from-a-machine-to-all-its-projects), `vendored`, `artifact-gate`, `land`, `deps`, [`prisma`](./prisma-generation.md)
 - **Node & consumer management:** `status`, `update`, `source`, `hold`, `resume`, `stand-pauses`, `settings`, `queue`, `release-history`, `apps`, `apps-install`, `local-check-cache-plan`, `local-check-cache-apply`, `dev-stand-next-cache-plan`, `dev-stand-next-cache-apply`, `consumer-update`, `gate-declaration`, `dependency-store`, `restore`, `hosted-archive`, `consumer-update-issuer`
 
 When a standalone compiled `devkit` binary runs a project command (`setup`, `deploy`, `releases`, `rollback`, `bind`, `explain`, `check`, `launch-diff`, `release`, `env`) inside a checkout that pins its own `stitchdevkit` installation, it delegates to that project's `bin.devkit` so release bundling and checks execute against the project's pinned version.
+
+`doctor`, `doc`, `quality`, `verify`, `land` and `installable` are the project's own too, so a rule or a correction that is new on the machine reaches a project with its update of `stitchdevkit`. When the project's DevKit is older than the machine's, a line on stderr names both versions before the command runs. `doc` came with 0.336.0: for a project with an older DevKit the machine answers.
 
 ## `devkit releases` and argumentless `devkit rollback`
 
@@ -89,6 +91,12 @@ exit code are the same.
 - `run`, `run history`, `queue`, `release-history`, `quality stamp`, `quality check`, `quality backlog`, `preview add` and `process list` say what
   they did it to and with what result (`packages/sdk/release/src/cli/cli-step-specs.ts`). Other commands
   give their name, state and time.
+- `task new`, `take`, `hold`, `done`, `freeze`, `tick`, `check` and `show` give the whole path of the task in `main`,
+  after the move when it moved, and in `result` its title, the stage before and after, the items closed and how many
+  are left. A refused one has the task too, when the command found it.
+- `doc check` of one document gives its path in `main`. Of several it says how many were read, and lists those with
+  something to fix. Like the checks below it ends as `succeeded` when it found something.
+- A refused `task` or `doc check` says why in `reason`, in the words the command prints, and in `code`.
 - `devkit run` gives its label, never the command after `--`: that line can hold a key.
 - `quality check` and `quality backlog` that ran and found something end as `succeeded` with what they found, and exit
   with 1. `refused` is a command that did not do its work.

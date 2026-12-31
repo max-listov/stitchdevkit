@@ -6,10 +6,10 @@ import { canonicalJson } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { ActiveRuntimeManifestSetSchema } from '../src/contract/active-runtime-manifest.ts';
 import type { ReleaseProbe, ReleaseProcessSupervisor } from '../src/contract/adapters.ts';
 import type { ReleaseObservationDeclaration } from '../src/contract/observation.ts';
 import {
-  ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifestDeclaration,
   ProductionRuntimeManifestSchema,
 } from '../src/contract/runtime-manifest.ts';

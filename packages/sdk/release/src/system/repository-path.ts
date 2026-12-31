@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
   REPOSITORY_CONTENT_MAX_BYTES,
@@ -6,19 +5,7 @@ import {
   STAGE_OUTPUT_MAX_BYTES,
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
-
-export function canonicalRepositoryPath(value: string): string {
-  const normalized = path.posix.normalize(value.replaceAll('\\', '/'));
-  if (
-    normalized === '.' ||
-    normalized.startsWith('/') ||
-    normalized === '..' ||
-    normalized.startsWith('../')
-  ) {
-    throw new Error(`Managed consumer path escapes repository: ${value}`);
-  }
-  return normalized;
-}
+import { canonicalRepositoryPath } from './canonical-repository-path.ts';
 
 /**
  * The capture budget of a repository object read: a committed file the plan reads whole is

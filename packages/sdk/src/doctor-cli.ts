@@ -5,6 +5,10 @@ import {
   inspectBacklogClassification,
 } from '../quality/src/backlog-classification.ts';
 import {
+  describeReleaseHosts,
+  inspectReleaseHosts,
+} from '../release/src/node/release-hosts.ts';
+import {
   describeUnnamedProcesses,
   findUnnamedProcesses,
 } from '../release/src/process/unnamed-processes.ts';
@@ -17,6 +21,7 @@ const USAGE = [
   '  devkit doctor --backlogs <project-root...> [--json]',
   '  devkit doctor --run-queue <project-root...> [--json]',
   '  devkit doctor --processes [--json]',
+  '  devkit doctor --release-hosts [--json]',
   '  devkit doctor --help',
 ].join('\n');
 
@@ -57,6 +62,21 @@ export async function runDoctorCli(
         : describeUnnamedProcesses(found),
     );
     return found !== null && found.processes.length > 0 ? 1 : 0;
+  }
+  if (args[0] === '--release-hosts') {
+    if (args.slice(1).some((argument) => argument !== '--json'))
+      throw new Error('Usage: devkit doctor --release-hosts [--json]');
+    const found = await inspectReleaseHosts();
+    stdout(
+      args.includes('--json')
+        ? JSON.stringify(found, null, 2)
+        : describeReleaseHosts(found),
+    );
+    return found.hosts.some(
+      ({ entry }) => entry === 'agent-only' || entry === 'unreachable',
+    )
+      ? 1
+      : 0;
   }
   if (args[0] === '--run-queue') {
     const roots = args.slice(1).filter((argument) => argument !== '--json');

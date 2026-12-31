@@ -6,8 +6,8 @@ import { canonicalDigestPure } from '../../src/canonical-digest-pure.ts';
 import {
   ActiveRuntimeManifestEntrySchema,
   ActiveRuntimeManifestSetSchema,
-  ProductionRuntimeManifestSchema,
-} from '../src/contract/runtime-manifest.ts';
+} from '../src/contract/active-runtime-manifest.ts';
+import { ProductionRuntimeManifestSchema } from '../src/contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../src/engine/owned-release-paths.ts';
 import { readProcessBindings } from '../src/host-apps/binding-projection.ts';
 import { registerHostAppsDeployment } from '../src/host-apps/catalog.ts';

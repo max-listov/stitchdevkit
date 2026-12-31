@@ -22,6 +22,10 @@ import {
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { residentInstallTransaction } from '../src/node/resident/install-transaction.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
+import {
+  forgetResidentRuntimeEnvironment,
+  RESIDENT_RUNTIME_ENVIRONMENT,
+} from '../src/node/resident/resident-runtime-environment.ts';
 import { xml } from '../src/node/update/launch-agent.ts';
 
 const tempRoot = temporaryRoots();
@@ -66,6 +70,19 @@ describe('the units the installer writes say what they are meant to', () => {
     expect(shaped).toContain('Environment="BUN_GC_TIMER_DISABLE=1"');
     expect(shaped).toContain('Environment="MIMALLOC_SCAVENGER=0"');
     expect(shaped).toContain(JSON.stringify(`DEVKIT_NODE_ROOT=${targetRoot}`));
+  });
+
+  test('the runtime switches are for the reader and not for the programs it starts', () => {
+    const environment: Record<string, string | undefined> = {
+      ...RESIDENT_RUNTIME_ENVIRONMENT,
+      PATH: '/usr/bin',
+    };
+    forgetResidentRuntimeEnvironment(environment);
+    expect(environment).toEqual({ PATH: '/usr/bin' });
+    /* A value somebody else gave stays. */
+    const own = { MIMALLOC_SCAVENGER: '1' };
+    forgetResidentRuntimeEnvironment(own);
+    expect(own).toEqual({ MIMALLOC_SCAVENGER: '1' });
   });
 
   test('a percent sign in a value is doubled, because systemd reads it as a specifier', async () => {

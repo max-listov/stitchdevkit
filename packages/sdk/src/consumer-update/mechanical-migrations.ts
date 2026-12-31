@@ -1,9 +1,9 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { PASSPORT_FILE } from '../../quality/src/passport-schema.ts';
 import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { lstatOrNull } from '../fs-presence.ts';
+import { writeProjectFile } from '../project-file.ts';
 import {
   APP_DECLARATION_MODULE,
   RELEASE_RUNNER_PATH,
@@ -78,7 +78,7 @@ async function migratePassport(
   const detail = reasons.join('; ') || `aligned ${PASSPORT_FILE}`;
   if (mode === 'apply') {
     await assertConsumerPath(consumerRoot, passportFile, 'passport migration');
-    await writeFileAtomic(passportFile, nextText);
+    await writeProjectFile(passportFile, nextText);
   }
   return {
     migration: recordMigration({
@@ -126,7 +126,7 @@ async function migrateLintScript(
     });
   }
   if (mode === 'apply') {
-    await writeFileAtomic(declarationPath, outcome.nextSource);
+    await writeProjectFile(declarationPath, outcome.nextSource);
   }
   return recordMigration({
     id: 'migrate-lint-to-universal-gates',
@@ -264,7 +264,7 @@ async function retireBoilerplateRunner(
       await assertConsumerPath(consumerRoot, runnerAbs, 'boilerplate release runner');
       if (scriptRewrite.status === 'changed') {
         await assertConsumerPath(consumerRoot, packageJsonPath, 'package.json');
-        await writeFileAtomic(packageJsonPath, scriptRewrite.nextContent);
+        await writeProjectFile(packageJsonPath, scriptRewrite.nextContent);
       }
       await rm(runnerAbs, { force: true });
     }

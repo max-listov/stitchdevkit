@@ -4,7 +4,7 @@ description: How a consumer connects the Biome preset, GritQL plugins, semantic 
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-27 22:59 +04:00
+updated: 2026-12-30 19:20 +04:00
 ---
 
 # Quality adoption
@@ -626,10 +626,12 @@ automatically as a step of `devkit quality check`:
   as a JSON object with numeric `"version": 3`;
 - every `<docs>/evidence/<task>/` folder name must match a backlog task `<task>.md` in any
   canonical stage (`inbox`, `planned`, `in-progress`, `icebox`, `done`) of the corresponding backlog;
+- the manifest follows the version 3 contract, names this task, and each of its shots is a file of
+  its type within its limit;
 - symlinks inside `<docs>/evidence/` and legacy `<docs>/proof-of-work/` directories are refused.
 
-Detailed manifest payload validation (rounds, shots, captions, size limits) stays outside DevKit;
-repositories with no `evidence/` or `proof-of-work/` directories pass cleanly.
+A path may also be a task: then what its evidence claims to prove is looked for in its acceptance
+items. `devkit evidence` builds the manifest ([task-evidence.md](./task-evidence.md)). Repositories with no `evidence/` or `proof-of-work/` directories pass cleanly.
 
 The package contains no consumer fixtures, names, paths, URLs or deployment topology.
 Consumer parity and project-specific suppressions stay in the consumer repository.

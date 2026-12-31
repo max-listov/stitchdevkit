@@ -41,6 +41,7 @@ const nativeWatch: WatchDirectory = (root, event, failed) => {
  * Watch relevant directories without synchronous recursive native traversal.
  * Git owns ignores; tracked parents and explicit witnesses override those ignores.
  * Directory changes coalesce into one async rescan, never an idle polling loop.
+ * A rescan names what a directory it starts to watch already holds: those writes had no watch to tell of them.
  * A partial scan is not an observation: exceeding a bound closes the entire set.
  */
 export async function watchWorktree(input: {
@@ -59,6 +60,7 @@ export async function watchWorktree(input: {
   let closed = false;
   let dirty = false;
   let scanning = false;
+  let opened = false;
   let activeScan: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const closeSync = () => {
@@ -171,6 +173,7 @@ export async function watchWorktree(input: {
         for (const directory of level) {
           if (closed) break;
           if (desired.size >= limit) throw budgetExceeded();
+          const unwatched = opened && !handles.has(directory);
           // Attach before enumerating: an edit during the scan schedules a new scan.
           try {
             acquire(directory);
@@ -188,7 +191,11 @@ export async function watchWorktree(input: {
             if (closed) break;
             entries += 1;
             if (entries > MAX_SCAN_ENTRIES) throw budgetExceeded();
-            if (!entry.isDirectory()) continue;
+            if (!entry.isDirectory()) {
+              if (unwatched)
+                input.event(path.relative(input.root, path.join(directory, entry.name)));
+              continue;
+            }
             const relative = path.relative(input.root, path.join(directory, entry.name));
             if (entry.name === '.git') {
               if (directory === input.root) {
@@ -238,6 +245,7 @@ export async function watchWorktree(input: {
   }
   try {
     await startScan();
+    opened = true;
     input.signal.throwIfAborted();
     return { close };
   } catch (error) {

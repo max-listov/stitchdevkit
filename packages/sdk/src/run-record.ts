@@ -1,4 +1,4 @@
-import { readdir, unlink } from 'node:fs/promises';
+import { readdir, rm, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import {
@@ -12,6 +12,13 @@ import { readBoundedRegularBytes } from './bounded-file.ts';
 import { mkdirExactMode } from './exact-mode-directory.ts';
 import { orNullWhenAbsent } from './fs-presence.ts';
 import { parseJsonOrNull } from './json-text.ts';
+import { acquireFileLease, type FileLease, probeFileLease } from './lease-file.ts';
+import {
+  appendRunChange,
+  appendRunEnd,
+  changedRun,
+  changesOfRun,
+} from './run-changes.ts';
 import type {
   NodeRunProgress,
   RunProgressKind,
@@ -37,6 +44,7 @@ import { readWorktreeRevision } from './worktree-revision.ts';
  * was let finish. So a run is written down when it starts, `history/runs/open/<id>.json`, and again
  * every few seconds with what it has spent. Its end is a line in the file of its label, and the open
  * record goes; an open record whose process is gone is a run that was killed, told by whoever reads.
+ * Beside the record lies a lease (`<id>.lock`), which the kernel gives back at the moment the process ends.
  */
 const OPEN_DIRECTORY = path.join('history', 'runs', 'open');
 const MAX_OPEN_BYTES = 1_048_576;
@@ -96,14 +104,19 @@ export interface StartedRun extends RunFacts {
   /** The digest of its command, when it is one command. */
   readonly command?: string | null;
   readonly shortPlace?: boolean;
+  readonly resourcePlace?: boolean;
   /** The shared resources it was seen using and did not declare, so far. */
   readonly undeclaredResources?: () => RunTime['undeclaredResources'];
+  /** How much of the room for compressed memory was taken, so far. */
+  readonly compressedMemory?: () => RunTime['compressedMemory'];
 }
 
 /** The plan a run followed, when it declared one: its own record says the steps. */
 interface PlannedRun extends Pick<RunTime, 'steps' | 'failedStep'> {
   /** The name the plan is kept under, when it is not the one of the run. */
   readonly as?: Pick<RunTime, 'id' | 'label' | 'project' | 'kind'>;
+  /** How the plan ended, when it did and stands under the id of the run. */
+  readonly ended?: 'passed' | 'failed';
 }
 
 export interface RunRecorder {
@@ -112,7 +125,7 @@ export interface RunRecorder {
     status: RunTime['status'],
     measured?: { startedAt: Date; finishedAt: Date } | null,
   ): Promise<RunTimesRead | null>;
-  /** The run ended and nobody can say how: it leaves no record. */
+  /** The run ended and its launcher cannot say how: it is kept as its plan ended, or not at all. */
   discard(): Promise<void>;
 }
 
@@ -130,36 +143,53 @@ export function runTimeSteps(steps: NodeRunProgress['steps']): RunTimeStep[] {
   }));
 }
 
-async function openRuns(
-  root: string,
-): Promise<{ file: string; open: z.infer<typeof OpenRunSchema> }[]> {
+interface OpenRun {
+  readonly file: string;
+  readonly open: z.infer<typeof OpenRunSchema>;
+}
+
+async function openRunFiles(root: string): Promise<string[]> {
   const directory = path.join(root, OPEN_DIRECTORY);
-  const names = (await orNullWhenAbsent(() => readdir(directory))) ?? [];
+  return ((await orNullWhenAbsent(() => readdir(directory))) ?? [])
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => path.join(directory, name));
+}
+
+const leaseFileOf = (openFile: string): string =>
+  `${openFile.slice(0, -'.json'.length)}.lock`;
+
+async function readOpenRuns(files: readonly string[]): Promise<OpenRun[]> {
   const read = await Promise.all(
-    names
-      .filter((name) => name.endsWith('.json'))
-      .map(async (name) => {
-        const file = path.join(directory, name);
-        const bytes = await orNullWhenAbsent(() =>
-          readBoundedRegularBytes(file, MAX_OPEN_BYTES, { sharedInode: true }),
-        );
-        const open = OpenRunSchema.safeParse(
-          bytes === null ? null : parseJsonOrNull(new TextDecoder().decode(bytes)),
-        );
-        return open.success ? [{ file, open: open.data }] : [];
-      }),
+    files.map(async (file) => {
+      const bytes = await orNullWhenAbsent(() =>
+        readBoundedRegularBytes(file, MAX_OPEN_BYTES, { sharedInode: true }),
+      );
+      const open = OpenRunSchema.safeParse(
+        bytes === null ? null : parseJsonOrNull(new TextDecoder().decode(bytes)),
+      );
+      return open.success ? [{ file, open: open.data }] : [];
+    }),
   );
   return read.flat();
+}
+
+const openRuns = async (root: string): Promise<OpenRun[]> =>
+  readOpenRuns(await openRunFiles(root));
+
+/** Whether the process of an open run is gone. A run of an earlier DevKit has no lease, and its process is asked. */
+async function isAbandoned({ file, open }: OpenRun): Promise<boolean> {
+  const lease = await probeFileLease(leaseFileOf(file));
+  if (lease !== 'absent') return lease === 'released';
+  return (await probeProcessOwner(open.pid, open.process)).liveness === 'gone';
 }
 
 /** The runs whose process is gone and that nobody has kept: they were killed. */
 async function killedRuns(root: string): Promise<{ file: string; run: RunTime }[]> {
   const killed: { file: string; run: RunTime }[] = [];
-  for (const { file, open } of await openRuns(root)) {
+  for (const one of await openRuns(root)) {
     // tolerates: a process that cannot be asked about; its run is still open and is not told as killed.
-    const owner = await probeProcessOwner(open.pid, open.process).catch(() => null);
-    if (owner?.liveness !== 'gone') continue;
-    killed.push({ file, run: open.run });
+    if (await isAbandoned(one).catch(() => false))
+      killed.push({ file: one.file, run: one.open.run });
   }
   return killed;
 }
@@ -167,18 +197,23 @@ async function killedRuns(root: string): Promise<{ file: string; run: RunTime }[
 /** The runs that go on, as if they were stopped at `now`. */
 export async function readLiveRuns(root: string, now: Date): Promise<RunTime[]> {
   const live: RunTime[] = [];
-  for (const { open } of await openRuns(root)) {
+  for (const one of await openRuns(root)) {
     // tolerates: a process that cannot be asked about; its record is still open, and an ended run has none.
-    const owner = await probeProcessOwner(open.pid, open.process).catch(() => null);
-    if (owner?.liveness === 'gone') continue;
-    const { run } = open;
+    if (await isAbandoned(one).catch(() => false)) continue;
+    const { run } = one.open;
     const durationMs = Math.max(0, now.getTime() - Date.parse(run.startedAt));
     live.push({ ...run, finishedAt: now.toISOString(), durationMs });
   }
   return live;
 }
 
-/** Give every killed run its line. Two that come at once: the one that removes the record keeps it. */
+/** Whether a living process holds this run open and will keep it when it ends. */
+export async function isKeptByItsHolder(root: string, id: string): Promise<boolean> {
+  const holder = (await openRuns(root)).find(({ open }) => open.run.id === id);
+  return holder !== undefined && !(await isAbandoned(holder));
+}
+
+/** Give every killed run its line and tell its end. Two that come at once: the one that removes the record does it. */
 async function keepKilledRuns(
   root: string,
   visibility: RunProgressVisibility,
@@ -189,9 +224,33 @@ async function keepKilledRuns(
       await unlink(file);
       return true;
     });
-    if (mine && !runs.some(({ id }) => id === run.id))
-      await keepRunTime(root, run, visibility);
+    await rm(leaseFileOf(file), { force: true });
+    if (!mine) continue;
+    const kept = runs.find(({ id }) => id === run.id);
+    if (kept === undefined) await keepRunTime(root, run, visibility);
+    /* It may have been killed after its line was kept, before or after its end was told. */
+    const told =
+      kept === undefined ? [] : await changesOfRun(root, run.id, new Date(run.startedAt));
+    if (!told.includes('finished')) await appendRunEnd(root, kept ?? run, visibility);
   }
+}
+
+/**
+ * Keep the runs that were killed, and answer how many go on. `leased`: ask only the kernel, which costs
+ * nothing, and leave out the runs of an earlier DevKit, for each of which macOS starts a `ps`.
+ */
+export async function settleKilledRuns(
+  root: string,
+  visibility: RunProgressVisibility,
+  asked: 'every' | 'leased',
+): Promise<number> {
+  const files = await openRunFiles(root);
+  const leases = await Promise.all(
+    files.map((file) => probeFileLease(leaseFileOf(file))),
+  );
+  if (leases.includes('released') || (asked === 'every' && leases.includes('absent')))
+    await keepKilledRuns(root, visibility);
+  return leases.filter((lease) => lease !== 'released').length;
 }
 
 /**
@@ -271,6 +330,7 @@ export async function recordRun(
     known: Pick<RunTime, 'revision'>,
   ): Promise<RunTime> => {
     const usage = meter.read();
+    const compressedMemory = run.compressedMemory?.();
     const planned = await options.planned();
     return {
       schema: 'run-time/v1',
@@ -280,6 +340,7 @@ export async function recordRun(
       label: run.label,
       project: run.project,
       cwd: run.cwd,
+      repository: null,
       kind: run.kind,
       status,
       actor: run.actor,
@@ -296,8 +357,10 @@ export async function recordRun(
       usage,
       command: run.command ?? null,
       shortPlace: run.shortPlace ?? false,
+      ...(run.resourcePlace ? { resourcePlace: true } : {}),
       outOfTurn: run.outOfTurn ?? null,
       undeclaredResources: run.undeclaredResources?.() ?? null,
+      ...(compressedMemory === undefined ? {} : { compressedMemory }),
       sourcesAt: run.sourcesAt?.toISOString() ?? null,
       stepsJudged: run.stepsJudged ?? true,
       ...planned?.as,
@@ -306,6 +369,7 @@ export async function recordRun(
   };
   const file = path.join(root, OPEN_DIRECTORY, `${run.id}.json`);
   const modes = runProgressModes(visibility);
+  let lease: FileLease | null = null;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let beat: Promise<void> = Promise.resolve();
@@ -336,8 +400,20 @@ export async function recordRun(
         mode: modes.directory,
         recursive: true,
       });
+      /* Before the record, so that a record without a lease is one of an earlier DevKit, or of Node. */
+      if (typeof Bun !== 'undefined')
+        lease = await acquireFileLease(leaseFileOf(file), {
+          busyPrefix: 'run-record-lease-busy',
+          directoryMode: modes.directory,
+          mode: modes.file,
+        });
       await open(owner.instance);
     }
+    await appendRunChange(
+      root,
+      { ...changedRun(run), type: 'started', startedAt: began.toISOString() },
+      visibility,
+    );
   } catch (error) {
     said(error);
   }
@@ -352,27 +428,42 @@ export async function recordRun(
     await beat;
     await maintenance;
     await orNullWhenAbsent(() => unlink(file));
+    await lease?.release();
+  };
+  const tellEnd = (ended: Parameters<typeof appendRunEnd>[1]) =>
+    appendRunEnd(root, ended, visibility).catch(said);
+  const end: RunRecorder['end'] = async (status, measured) => {
+    try {
+      const { startedAt, finishedAt } = measured ?? {
+        startedAt: began,
+        finishedAt: now(),
+      };
+      const record = await recordAt(status, startedAt, finishedAt, {
+        revision: await revision,
+      });
+      const kept = await keepRunTime(root, record, visibility).catch(said);
+      /* A plan of an earlier DevKit has a name of its own, and the run was told of by this one. */
+      await tellEnd({ ...record, id: run.id });
+      return kept;
+    } catch (error) {
+      return said(error);
+    } finally {
+      await close().catch(said);
+    }
   };
   return {
-    async end(status, measured) {
-      try {
-        const { startedAt, finishedAt } = measured ?? {
-          startedAt: began,
-          finishedAt: now(),
-        };
-        const record = await recordAt(status, startedAt, finishedAt, {
-          revision: await revision,
-        });
-        return await keepRunTime(root, record, visibility);
-      } catch (error) {
-        return said(error);
-      } finally {
-        await close().catch(said);
+    end,
+    async discard() {
+      const plan = await options.planned().catch(said);
+      if (plan?.ended) {
+        await end(plan.ended);
+        return;
       }
+      const ended = await recordAt('aborted', began, now(), { revision: null }).catch(
+        said,
+      );
+      if (ended !== null) await tellEnd({ ...ended, id: run.id, status: null });
+      await close().catch(said);
     },
-    discard: () =>
-      close()
-        .catch(said)
-        .then(() => {}),
   };
 }

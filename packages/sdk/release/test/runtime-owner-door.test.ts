@@ -3,13 +3,13 @@ import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   createWireClient,
+  extractWireServiceError,
   LOCAL_API_VERSION,
   WireClientError,
   WireServiceError,
 } from '@stitchwire/client';
 import { z } from 'zod';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
-import { wireServiceFailureOf } from '../src/node/service/wire-service-failure.ts';
 import { RuntimeOwnerRefusalError } from '../src/runtime/owner/owner-refusal.ts';
 import { createRuntimeOwnerWireClient } from '../src/runtime/wire/owner-wire-client.ts';
 
@@ -102,7 +102,7 @@ describe('runtime owner through the current local door', () => {
         outcome: 'denied',
         reason: 'caller has no owner grant',
       });
-      expect(wireServiceFailureOf(error)).toBeNull();
+      expect(extractWireServiceError(error)).toBeUndefined();
       expect(f.calls).toHaveLength(1);
     } finally {
       await f.close();
@@ -133,7 +133,7 @@ describe('runtime owner through the current local door', () => {
       expect(error).toBeInstanceOf(WireServiceError);
       expect(error).not.toBeInstanceOf(RuntimeOwnerRefusalError);
       expect(error).toMatchObject({ traceId: f.calls[0]?.traceId });
-      expect(wireServiceFailureOf(error)).toMatchObject({
+      expect(extractWireServiceError(error)?.outcome).toMatchObject({
         code: 'cancelled',
         delivery: 'unknown',
         cancellationOrigin: 'broker-shutdown',
@@ -167,7 +167,7 @@ describe('runtime owner through the current local door', () => {
           delivery: 'unknown',
           metadata: { traceId: f.calls[0]?.traceId },
         });
-        expect(wireServiceFailureOf(error)).toBeNull();
+        expect(extractWireServiceError(error)).toBeUndefined();
         expect(f.calls).toHaveLength(1);
       } finally {
         await f.close();

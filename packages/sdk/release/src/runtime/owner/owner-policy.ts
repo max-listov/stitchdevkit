@@ -1,3 +1,4 @@
+import { MAX_NODE_LOG_FOLLOWS } from '../../log-follow/policy.ts';
 import { RESIDENT_WIRE_SOCKET_DIR } from '../../node/resident/socket-paths.ts';
 
 export const RUNTIME_OWNER_SERVICE = 'stitchdevkit.runtime-owner';
@@ -20,7 +21,8 @@ export const RUNTIME_OWNER_MAX_REQUEST_BYTES = 524_288;
 /** What the listener reads before it hands the bytes to the door: a transport bound, not the envelope's. */
 export const RUNTIME_OWNER_MAX_INGRESS_BYTES = 1_048_576;
 export const RUNTIME_OWNER_MAX_RESPONSE_BYTES = 1_048_576;
-export const RUNTIME_OWNER_MAX_INFLIGHT = 8;
+/** The log subscriptions a node holds at most, and eight slots beside them for every other call. */
+export const RUNTIME_OWNER_MAX_INFLIGHT = 8 + MAX_NODE_LOG_FOLLOWS;
 export const RUNTIME_OWNER_TIMEOUT_MS = 30_000;
 export const RUNTIME_OWNER_SOCKET_ENV = 'DEVKIT_RUNTIME_OWNER_SOCKET';
 export const RESIDENT_READ_SOCKET_ENV = 'DEVKIT_RESIDENT_READ_SOCKET';

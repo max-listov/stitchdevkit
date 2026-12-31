@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { ResearchStatusSchema } from '../src/document-status-schema.ts';
 import {
   describeResearchContract,
   inspectResearchContract,
@@ -10,7 +11,6 @@ import {
 import {
   RESEARCH_HEADER_FIELDS,
   ResearchKindSchema,
-  ResearchStatusSchema,
 } from '../src/research-contract-schema.ts';
 
 const tempRoot = temporaryRoots();
@@ -45,7 +45,7 @@ describe('the research header the suite declares', () => {
       'snapshot',
       'batch',
     ]);
-    expect(ResearchStatusSchema.options).toEqual(['open', 'concluded', 'outdated']);
+    expect(ResearchStatusSchema.options).toEqual(['waiting', 'completed', 'outdated']);
     expect(ResearchStatusSchema.safeParse('active').success).toBe(false);
     /* Order is part of the declaration, so two documents compare by eye. */
     expect(RESEARCH_HEADER_FIELDS.indexOf('question')).toBeLessThan(
@@ -53,14 +53,14 @@ describe('the research header the suite declares', () => {
     );
   });
 
-  test('a concluded document without a verdict is named, with the line to jump to', () => {
+  test('a completed document without a verdict is named, with the line to jump to', () => {
     const inspection = inspectResearchDocument({
       file: 'docs/research/2026-09-15-x.md',
       source: header({
         title: 'x',
         type: 'research',
         kind: 'question',
-        status: 'concluded',
+        status: 'completed',
         question: 'does it hold',
         created: '2026-09-15',
       }),
@@ -77,7 +77,7 @@ describe('the research header the suite declares', () => {
       source: header({
         title: 'x',
         kind: 'question',
-        status: 'concluded',
+        status: 'completed',
         question: 'q',
         verdict: '',
         created: '2026-09-15',
@@ -92,7 +92,7 @@ describe('the research header the suite declares', () => {
       source: header({
         title: 'a',
         kind: 'source',
-        status: 'open',
+        status: 'waiting',
         created: '2026-09-15',
       }),
     });
@@ -105,7 +105,7 @@ describe('the research header the suite declares', () => {
       source: header({
         title: 'b',
         kind: 'snapshot',
-        status: 'open',
+        status: 'waiting',
         question: 'what is it now',
         created: '2026-09-15',
       }),
@@ -116,7 +116,7 @@ describe('the research header the suite declares', () => {
       source: header({
         title: 'c',
         kind: 'batch',
-        status: 'open',
+        status: 'waiting',
         created: '2026-09-15',
       }),
     });
@@ -146,7 +146,7 @@ describe('the research header the suite declares', () => {
       source: header({
         title: 'e',
         kind: 'snapshot',
-        status: 'concluded',
+        status: 'completed',
         question: 'q',
         verdict: 'v',
         'valid-until': '2026-09-01',
@@ -205,7 +205,7 @@ describe('the research header the suite declares', () => {
         title: 'a',
         type: 'research',
         kind: 'measurement',
-        status: 'concluded',
+        status: 'completed',
         question: 'how long does it take',
         verdict: '126 ms',
         take: 'code',

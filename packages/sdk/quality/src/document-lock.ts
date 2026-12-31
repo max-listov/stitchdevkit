@@ -56,7 +56,10 @@ async function makeLevel(directory: string, folder: string): Promise<void> {
 }
 
 /** A document root rewrites stays with its owner; any other account can only write as itself. */
-async function keepOwner(file: string, owner: Pick<Stats, 'uid' | 'gid'>): Promise<void> {
+export async function keepOwner(
+  file: string,
+  owner: Pick<Stats, 'uid' | 'gid'>,
+): Promise<void> {
   if (process.getuid?.() === 0) await chown(file, owner.uid, owner.gid);
 }
 

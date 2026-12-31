@@ -421,7 +421,6 @@ export const RELEASE_ROOT: PublicList = {
   sealReleaseWorkItemTransition: RESTORED,
   stopRunEnvelopeScope: null,
   summarizeAvailabilitySamples: CONSUMER_SCAN,
-  wireServiceFailureOf: RESTORED,
   withNodeRouteReloadLock: null,
   /* Artifact delivery: pack once, verify the identity, deploy the verified bytes. */
   ArtifactIdentity: ARTIFACT_DELIVERY,
@@ -792,6 +791,7 @@ export const RELEASE_SUBPATHS: PublicList = {
   './artifacts': null,
   './artifacts/browser': null,
   './contracts': null,
+  './ci-run': null,
   './installable': null,
   './library': null,
   './npm': null,

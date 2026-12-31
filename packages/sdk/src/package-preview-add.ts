@@ -63,6 +63,7 @@ import {
   unreadableLocksOf,
 } from './package-preview-pins.ts';
 import { type PreviewedRules, rebuildPreviewedRules } from './package-preview-rules.ts';
+import { writeProjectFile } from './project-file.ts';
 import { withRunScratch } from './run-scratch.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
@@ -425,7 +426,7 @@ export async function previewPackage(input: {
         const current = await readBoundedRegularFileOrNull(file, MANIFEST_MAX_BYTES);
         if (current === null) continue;
         const stripped = stripLegacyTrialCatalogEntry(current, name);
-        if (stripped !== null) await writeFileAtomic(file, stripped);
+        if (stripped !== null) await writeProjectFile(file, stripped);
       }
       for (const file of pins) {
         await pinOverride(file, name, fileSpec(file, archiveAbs));

@@ -7,6 +7,7 @@ import { CHANGELOG_SUMMARY_REQUEST } from '../packages/sdk/release/src/release/c
 import { commandText, runFiniteCommand } from '../packages/sdk/src/command.ts';
 import { cyrillicListLines, splitListLines } from './changelog-lint.ts';
 import { type LockfileVersionDrift, lockfileVersionDrift } from './lockfile-versions.ts';
+import { releaseContentTooLong } from './release-content-fits.ts';
 import { SHIPPING_PATHS } from './shipping-paths.ts';
 
 /**
@@ -60,6 +61,8 @@ interface ReleaseReadiness {
     file: string;
     warnings: { code: string; line?: number; message: string }[];
   }[];
+  /** Why the notes of an unpublished version do not fit the record of a release; `null` when they do. */
+  tooLongNotes: string | null;
   /** Workspace versions in `bun.lock` that disagree with their manifests. */
   lockfileDrift: LockfileVersionDrift[];
 }
@@ -200,6 +203,7 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
 
   if (!tagged.ok) {
     return {
+      tooLongNotes: await releaseContentTooLong(root, version),
       version,
       tag,
       published: false,
@@ -226,6 +230,7 @@ export async function inspectReleaseReadiness(root: string): Promise<ReleaseRead
     throw new Error(`Cannot compare the working tree against ${tag}`);
   }
   return {
+    tooLongNotes: null,
     version,
     tag,
     published: true,
@@ -257,6 +262,7 @@ export function releaseReadinessFailed(readiness: ReleaseReadiness): boolean {
     readiness.cyrillicChangelogs.length > 0 ||
     readiness.invalidSummaryChangelogs.length > 0 ||
     readiness.invalidPublicChangelogs.length > 0 ||
+    readiness.tooLongNotes !== null ||
     readiness.lockfileDrift.length > 0
   ) {
     return true;
@@ -280,6 +286,13 @@ export function describeReleaseReadiness(readiness: ReleaseReadiness): string[] 
     refusals.push([
       `${readiness.previousVersion} → ${readiness.version} changes what a consumer meets, and ${BREAKING_REGISTER} does not mention it:`,
       '\n❌ that document exists because every break must be loud, and it names the text a consumer will see. It had been silent for sixty-odd minor versions before somebody happened to look. Add the row while you still know what they will read.',
+    ]);
+  }
+  if (readiness.tooLongNotes !== null) {
+    refusals.push([
+      `the ${readiness.version} changelog entry is too long for the record of a release:`,
+      `  ${readiness.tooLongNotes}`,
+      '\n❌ the release refuses it before its first stage. Leave what a consumer has to know in the entry and the rest in the documents it links to.',
     ]);
   }
   if (readiness.splitChangelogs.length > 0) {

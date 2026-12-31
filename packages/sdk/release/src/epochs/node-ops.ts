@@ -5,10 +5,10 @@ import { describeFailure } from '../terminal/failure-text.ts';
 import {
   describeBaselineIdentityMismatch,
   type EpochBaseline,
-  type ExtraLogDeclaration,
   type UnavailableLogSource,
 } from './baseline-contract.ts';
 import { EpochBaselineConflictError, readActiveBaseline } from './baseline-store.ts';
+import type { ExtraLogDeclaration } from './declaration-contract.ts';
 import type { EpochJournalReader } from './journal-reader.ts';
 import { collectLogInventory, nodeOwnedRouteLogs } from './log-files.ts';
 import type {

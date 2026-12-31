@@ -1,7 +1,8 @@
 import { SettingsCommandOutputSchema } from 'stitchkit/cli';
 import { z } from 'zod';
 import { BacklogClassificationSchema } from '../../../quality/src/backlog-classification.ts';
-import { DevkitDocOutputSchema } from '../../../quality/src/doc-cli.ts';
+import { DevkitDocOutputSchema } from '../../../quality/src/doc-cli-schema.ts';
+import { DevkitEvidenceOutputSchema } from '../../../quality/src/evidence-cli.ts';
 import { MachineProjectsOutputSchema } from '../../../quality/src/project/machine-cli.ts';
 import { DevkitTaskOutputSchema } from '../../../quality/src/task-answer.ts';
 import {
@@ -25,6 +26,7 @@ import {
   DevStandNextCachePlanSchema,
   DevStandNextCacheReceiptSchema,
 } from '../node/dev-stands/next-cache-schema.ts';
+import { ReleaseHostsSchema } from '../node/release-hosts.ts';
 import { NodeRunDescribeResultSchema } from '../node/run-describe-cli.ts';
 import { NodeRunRaiseResultSchema } from '../node/run-queue-cli.ts';
 import { DevkitBriefStatusSchema } from '../node/update/brief-status.ts';
@@ -42,12 +44,14 @@ import {
 import { NodeDeliveriesSchema } from '../run/delivery-contract.ts';
 import { NodeMemoryPauseSnapshotSchema } from '../run/node-memory-pauses.ts';
 import { NodeQueueSnapshotSchema } from '../run/node-queue.ts';
+import { RunBatchesSchema } from '../run/run-batch.ts';
 import {
   LocalCheckCachePlanSchema,
   LocalCheckCacheReceiptSchema,
 } from '../runner/local-check-cache.ts';
 import { DevkitCheckOutputSchema } from '../runner/runner-repository-commands.ts';
 import { SiteOutputSchema } from '../site/contract.ts';
+import { DevkitBackupOutputSchema } from '../work-backup/contract.ts';
 import { DevkitEnvOutputSchema } from './env-contract.ts';
 import { DevkitReleasesOutputSchema } from './releases.ts';
 import { DevkitRollbackOutputSchema } from './rollback.ts';
@@ -57,6 +61,7 @@ export const DevkitDoctorOutputSchema = z.union([
   ConsumerDoctorResultSchema,
   BacklogClassificationSchema,
   RunQueueAuditSchema,
+  ReleaseHostsSchema,
 ]);
 
 export const DevkitVerifyOutputSchema = z.looseObject({
@@ -151,6 +156,7 @@ export const DevkitHostedArchiveOutputSchema = z.strictObject({
 export const DevkitCliOutputSchemas = {
   doctor: DevkitDoctorOutputSchema,
   doc: DevkitDocOutputSchema,
+  evidence: DevkitEvidenceOutputSchema,
   verify: DevkitVerifyOutputSchema,
   site: SiteOutputSchema,
   installable: InstallableReleaseOutputSchema,
@@ -159,8 +165,10 @@ export const DevkitCliOutputSchemas = {
   vendored: DevkitVendoredOutputSchema,
   preview: DevkitPreviewOutputSchema,
   projects: MachineProjectsOutputSchema,
+  backup: DevkitBackupOutputSchema,
   task: DevkitTaskOutputSchema,
   delivery: NodeDeliveriesSchema,
+  batch: RunBatchesSchema,
   run: DevkitRunOutputSchema,
   'apps-install': DevkitAppsInstallOutputSchema,
   apps: DevkitAppsOutputSchema,
@@ -214,6 +222,7 @@ export type DevkitSubcommandName = keyof typeof DevkitCliOutputSchemas;
 export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze([
   'doctor',
   'doc',
+  'evidence',
   'verify',
   'site',
   'installable',
@@ -222,8 +231,10 @@ export const DEVKIT_SUBCOMMANDS: readonly DevkitSubcommandName[] = Object.freeze
   'vendored',
   'preview',
   'projects',
+  'backup',
   'task',
   'delivery',
+  'batch',
   'run',
   'apps-install',
   'apps',

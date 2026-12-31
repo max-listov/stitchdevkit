@@ -13,8 +13,8 @@ import { admissionProcessIsHeld } from '../../run/admission-process.ts';
 import { readRunAdmissions } from '../../run/admission-registry.ts';
 import { sliceCgroupPath } from '../../run/envelope.ts';
 import { liveRunScopes } from '../../run/scope-census.ts';
+import { canonicalRepositoryPath } from '../../system/canonical-repository-path.ts';
 import { ownCgroup } from '../../system/cgroup-memory.ts';
-import { canonicalRepositoryPath } from '../../system/repository-path.ts';
 import { readNodeRunPolicy } from '../run-policy.ts';
 import {
   activePinOf,

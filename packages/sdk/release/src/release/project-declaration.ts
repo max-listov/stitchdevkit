@@ -1,10 +1,12 @@
 import path from 'node:path';
-import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
+import {
+  RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY,
+  RELEASE_ARTIFACT_DIRECTORY,
+} from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { RELEASE_RUNNER_PATH } from '../../../src/release-project-modules.ts';
-import type { AppTreeSnapshot } from '../app/app-tree.ts';
+import type { AppTreeSnapshot } from '../app/app-tree-snapshot.ts';
 import { isValidEnvironmentName } from '../app/release-env-flag.ts';
-import { RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY } from '../artifact/bundle.ts';
 import { isSameOrAncestor, isStrictlyInside } from '../artifact/project-containment.ts';
 import {
   defineReleaseDeployConfig,

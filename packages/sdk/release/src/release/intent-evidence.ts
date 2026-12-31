@@ -36,6 +36,12 @@ const WorkItemLocatorSchema = z
     'work item locator must stay inside its repository',
   );
 
+/**
+ * How many tasks a reader takes from one release. A writer still puts in no more than
+ * `MAX_COLLECTED_WORK_ITEMS`: readers of an earlier version refuse a longer list.
+ */
+const MAX_READ_WORK_ITEMS = 256;
+
 export const ReleaseWorkItemReferenceSchema = z.strictObject({
   projectId: ProjectIdSchema,
   repositoryId: StableIdSchema,
@@ -202,7 +208,7 @@ const ReleaseIntentDeclarationV1BodySchema = z.strictObject({
     z.strictObject({ status: z.literal('none') }),
     z.strictObject({
       status: z.literal('declared'),
-      items: z.array(ReleaseWorkItemReferenceSchema).min(1).max(64),
+      items: z.array(ReleaseWorkItemReferenceSchema).min(1).max(MAX_READ_WORK_ITEMS),
     }),
   ]),
   provenance: z.strictObject({

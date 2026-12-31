@@ -3,6 +3,7 @@ import packageMetadata from '../../package.json' with { type: 'json' };
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../src/package-identity.ts';
 import { resolveReleaseProjectModule } from '../../src/release-project-modules.ts';
+import type { CheckMemory } from './check-memory.ts';
 import { findLocaleKeyFindings } from './locale-key-parity.ts';
 import { readPassport } from './passport.ts';
 import { validatePassportDependencyPins } from './passport-dependencies.ts';
@@ -14,7 +15,9 @@ import {
 } from './policy-config.ts';
 import { deferredRules, policyFromDeclaration } from './policy-declaration.ts';
 import { findProgramBuildScripts } from './program-build-scripts.ts';
+import { listRepositoryFiles } from './repository-files.ts';
 import { findDiffWeakeningFindings } from './semantic-diff-weakening.ts';
+import { rememberedFindings } from './semantic-memory.ts';
 import {
   collectSourceFiles,
   findCalendarVersionZoneFindings,
@@ -23,6 +26,7 @@ import {
 } from './semantic-policy.ts';
 import { strictSignalPrefixesJudgingNothing } from './semantic-strict-signals.ts';
 import { findWorkspaceModuleFindings } from './semantic-workspace-findings.ts';
+import { findSwiftFindings } from './swift-policy.ts';
 
 /** What one check of the tree found; nothing of it is written anywhere. */
 export interface QualityVerdict {
@@ -91,10 +95,13 @@ async function diffWeakeningOrBoundary(root: string): Promise<SemanticFinding[]>
  * Grade the tree as it is: the declared policy is the one this suite produces, and the sources the
  * repository declared for scanning carry no blocking finding.
  *
- * The scan takes about half a second for five hundred files, so nothing is remembered between
- * runs. A stored verdict goes stale with every edit and changes in half of a project's commits.
+ * With a memory the files that said nothing before are not read again, and the rules that judge a module by the
+ * others answer from it while no file is another.
  */
-export async function evaluateQuality(input: { root: string }): Promise<QualityVerdict> {
+export async function evaluateQuality(input: {
+  root: string;
+  memory?: CheckMemory | null;
+}): Promise<QualityVerdict> {
   const root = path.resolve(input.root);
   const declared = await readPassport(root);
   const roots = declared?.rules?.scan?.roots;
@@ -166,9 +173,14 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
     if (!scannedSet.has(modulePath)) extraReleaseSet.add(modulePath);
   }
   const extraReleaseFiles = [...extraReleaseSet].sort();
+  const repositoryFiles = await listRepositoryFiles(root);
   const semanticFindings = [
-    ...findSemanticFindings(files, { root, strictSignals }),
-    ...(await findWorkspaceModuleFindings({ root, files })),
+    ...(input.memory
+      ? await rememberedFindings(input.memory, { root, files, strictSignals })
+      : [
+          ...findSemanticFindings(files, { root, strictSignals }),
+          ...(await findWorkspaceModuleFindings({ root, files })),
+        ]),
     ...(declared.rules?.i18n === undefined
       ? []
       : findLocaleKeyFindings(root, declared.rules.i18n).map(
@@ -179,7 +191,8 @@ export async function evaluateQuality(input: { root: string }): Promise<QualityV
           }),
         )),
     ...findCalendarVersionZoneFindings(extraReleaseFiles),
-    ...(await findProgramBuildScripts(root)),
+    ...(await findProgramBuildScripts(root, repositoryFiles)),
+    ...(await findSwiftFindings(root, repositoryFiles)),
   ];
   const diffFindings = await diffWeakeningOrBoundary(root);
   const findings = [...semanticFindings, ...diffFindings]

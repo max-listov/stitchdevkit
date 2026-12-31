@@ -2,7 +2,6 @@ import { FENCE, fieldOf, precedes } from './backlog-contract-corpus.ts';
 import {
   authorlessConversion,
   executorProseRepair,
-  handoffReferenceOf,
   type JournalEntry,
   repeatedRefLine,
   unanswerableHandovers,
@@ -19,13 +18,12 @@ import { declaredVocabulary, writtenLabel } from './document-vocabulary.ts';
 export function inspectBacklogJournalLane(input: {
   file: string;
   text: string;
-  frontmatter: string;
   lines: string[];
   entries: readonly JournalEntry[];
   stage: BacklogStage | undefined;
   settings: BacklogContractSettings;
 }) {
-  const { file, text, frontmatter, lines, entries, stage, settings } = input;
+  const { file, text, lines, entries, stage, settings } = input;
   const findings: BacklogFinding[] = [];
   const unsettleable: BacklogFinding[] = [];
   let changed = false;
@@ -67,13 +65,12 @@ export function inspectBacklogJournalLane(input: {
       ? rawLines.findIndex((line, index) => index > 0 && FENCE.test(line))
       : -1;
     const rawHeaderLines = rawHeaderEnd > 0 ? rawLines.slice(0, rawHeaderEnd) : [];
+    /* A closed task has been answered: its journal is history, and nobody is waiting for a place to write to. */
     const handoverRefusable =
+      stage !== 'done' &&
       settings.handoverAddressSince !== undefined &&
       !(created !== null && precedes(created, settings.handoverAddressSince));
-    for (const handover of unanswerableHandovers(
-      entries,
-      handoffReferenceOf(frontmatter),
-    )) {
+    for (const handover of unanswerableHandovers(entries)) {
       const at = rawHeaderLines.findIndex(
         (line, index) =>
           index > 0 && new RegExp(`^\\s*title:\\s*"?${handover.title}"?\\s*$`).test(line),
@@ -85,7 +82,7 @@ export function inspectBacklogJournalLane(input: {
         reason: 'unanswerable-handover',
         hint: handoverRefusable
           ? `the entry that hands this task over names ${handover.title} in \`title\`, which is a name to read rather than a place to answer — the receiver finishes the work and has nowhere to send the result. Write it as \`address\`; a handover with no address is not repairable here, because the sender's address is a fact this side must not invent`
-          : `the entry that hands this task over names ${handover.title} in \`title\` rather than an address, and predates this repository's threshold for answerable handovers, so it is named rather than refused — the sender's address is a fact this side must not invent, and there is nothing to repair`,
+          : `the entry that hands this task over names ${handover.title} in \`title\` rather than an address, and ${stage === 'done' ? 'the task is closed' : "predates this repository's threshold for answerable handovers"}, so it is named rather than refused — the sender's address is a fact this side must not invent, and there is nothing to repair`,
         repairable: false,
       });
     }

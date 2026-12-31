@@ -8,6 +8,7 @@ import {
 } from './command.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
 import { programNameOf } from './process-names.ts';
+import { withSharedUmask } from './shared-umask.ts';
 import {
   describeVendoredArchive,
   inspectVendoredArchives,
@@ -49,14 +50,16 @@ function resolveBunExecutable(): string {
 }
 
 async function runBunInstallIn(directory: string): Promise<void> {
-  const outcome = await runFiniteCommand({
-    argv: [resolveBunExecutable(), 'install'],
-    cwd: directory,
-    environment: ambientEnvironmentWithoutInspector({ NO_COLOR: '1' }),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
-    timeoutMs: INSTALL_TIMEOUT_MS,
-  });
+  const outcome = await withSharedUmask(() =>
+    runFiniteCommand({
+      argv: [resolveBunExecutable(), 'install'],
+      cwd: directory,
+      environment: ambientEnvironmentWithoutInspector({ NO_COLOR: '1' }),
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
+      timeoutMs: INSTALL_TIMEOUT_MS,
+    }),
+  );
   requireExitZero(outcome, `bun install (${directory})`);
 }
 

@@ -17,6 +17,7 @@ import {
   statOrNull,
 } from '../fs-presence.ts';
 import { parseJsonOrNull } from '../json-text.ts';
+import { openGeneratedDirectory, writeGeneratedFile } from '../project-file.ts';
 import {
   generatorPackageNames,
   type ResolvedPrismaWorkspace,
@@ -355,6 +356,7 @@ export async function generatePrismaClient(
   }
 
   if (freshness.fresh && !input.force) {
+    for (const outputDir of workspace.outputDirs) await openGeneratedDirectory(outputDir);
     return DevkitPrismaGenerateOutputSchema.parse({
       ...baseResult,
       mode: 'generate',
@@ -399,7 +401,7 @@ export async function generatePrismaClient(
     await writeFileAtomic(
       scratchConfigPath,
       `export default { schema: ${JSON.stringify(workspace.schemaRelativePath)} };\n`,
-      { durability: 'none' },
+      { durability: 'none', mode: 0o600 },
     );
 
     const callerEnv = input.env ?? Bun.env;
@@ -459,13 +461,11 @@ export async function generatePrismaClient(
         freshness.currentByOutput.get(targetOutputDir) ?? new Map<string, Uint8Array>();
       const plan = planPrismaClientSync(currentFiles, nextFiles);
 
-      await mkdir(targetOutputDir, { recursive: true });
       for (const relativeFile of plan.write) {
         const bytes = nextFiles.get(relativeFile);
         if (bytes === undefined) continue;
         const destination = path.join(targetOutputDir, relativeFile);
-        await mkdir(path.dirname(destination), { recursive: true });
-        await writeFileAtomic(destination, bytes, { durability: 'none' });
+        await writeGeneratedFile(destination, bytes, { durability: 'none' });
       }
 
       for (const relativeFile of plan.remove) {
@@ -483,11 +483,12 @@ export async function generatePrismaClient(
         schemaFiles: [...workspace.schemaFiles],
         generators: generatorVersions,
       };
-      await writeFileAtomic(
+      await writeGeneratedFile(
         path.join(targetOutputDir, PRISMA_FINGERPRINT_FILENAME),
         `${JSON.stringify(stamp, null, 2)}\n`,
         { durability: 'directory' },
       );
+      await openGeneratedDirectory(targetOutputDir);
 
       totalWritten += plan.write.length;
       totalRemoved += plan.remove.length;

@@ -53,6 +53,8 @@ export interface CheckingRun {
   readonly sourcesAt: string | null;
   readonly stepsJudged: boolean;
   readonly steps: readonly { readonly name: string; readonly status: string }[];
+  /** The deliveries it was for; runs of one delivery answer for a check together. */
+  readonly deliveries?: readonly string[];
 }
 
 /** What one run says about one check; `silent` leaves the task waiting and says why. */
@@ -84,6 +86,74 @@ export function judgeCheck(check: TaskCheck, run: CheckingRun): CheckVerdict {
   if (parts.some(({ status }) => status !== 'passed')) return silent('part-not-reached');
   if (run.status !== 'passed' && !run.stepsJudged) return silent('parts-not-judged');
   return { kind: 'passed' };
+}
+
+/** What the runs of a check say of it together, and the runs that say it, the newest first. */
+export interface CheckAnswer<Run extends CheckingRun = CheckingRun> {
+  readonly verdict: CheckVerdict;
+  readonly runs: readonly Run[];
+}
+
+/**
+ * The newest answer to a check among the runs of its label, given from the oldest to the newest.
+ *
+ * A run answers alone when it reached every part. The parts it did not reach are looked for in the earlier runs
+ * of a delivery it was for, each in the newest of them that says anything of it: a delivery is checked in as many
+ * runs as it takes. Runs of no common delivery are never put together.
+ */
+export function answerCheck<Run extends CheckingRun>(
+  check: TaskCheck,
+  runs: readonly Run[],
+): CheckAnswer<Run> {
+  const newest = runs.toReversed();
+  let why: string | null = null;
+  for (const [index, run] of newest.entries()) {
+    const verdict = judgeCheck(check, run);
+    if (verdict.kind !== 'silent') return { verdict, runs: [run] };
+    if (verdict.why === 'older-sources') continue;
+    why ??= verdict.why;
+    const earlier = newest
+      .slice(index + 1)
+      .filter(({ deliveries = [] }) =>
+        deliveries.some((id) => run.deliveries?.includes(id)),
+      );
+    const together =
+      earlier.length === 0 ? null : answerOfParts(check, [run, ...earlier]);
+    if (together !== null) return together;
+  }
+  return {
+    verdict: {
+      kind: 'silent',
+      why: why ?? 'no run of it has ended on sources that new',
+    },
+    runs: [],
+  };
+}
+
+/** The answer runs of one delivery give part by part; `null` while a part has none. */
+function answerOfParts<Run extends CheckingRun>(
+  check: TaskCheck,
+  runs: readonly Run[],
+): CheckAnswer<Run> | null {
+  const answers = (check.parts ?? []).map((part) => {
+    for (const run of runs) {
+      const { kind } = judgeCheck({ ...check, parts: [part] }, run);
+      if (kind !== 'silent') return { part, kind, run };
+    }
+    return null;
+  });
+  const said = answers.filter((answer) => answer !== null);
+  if (said.length === 0) return null;
+  const failed = said.filter(({ kind }) => kind === 'failed');
+  const about = failed.length > 0 ? failed : said;
+  if (failed.length === 0 && said.length < answers.length) return null;
+  return {
+    verdict:
+      failed.length > 0
+        ? { kind: 'failed', parts: failed.map(({ part }) => part) }
+        : { kind: 'passed' },
+    runs: runs.filter((run) => about.some((answer) => answer.run === run)),
+  };
 }
 
 /**

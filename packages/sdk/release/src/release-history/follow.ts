@@ -18,6 +18,7 @@ import {
   roots,
   sequenceOf,
 } from '../node/observation/observation-journal-layout.ts';
+import { createCommitWriter, type ReleaseKey } from './commits.ts';
 import type { NodeRelease } from './contract.ts';
 import {
   foldReleaseEvent,
@@ -187,7 +188,11 @@ async function tailAfter(
   return { names: whole.names, lost: tail.status === 'ok' || read < whole.discarded };
 }
 
-function takeIn(history: ReleaseHistoryWriter, events: readonly ReadEvent[]): void {
+/** Takes the events into the history and answers with the releases they are of. */
+function takeIn(
+  history: ReleaseHistoryWriter,
+  events: readonly ReadEvent[],
+): ReleaseKey[] {
   const initial = new Map<string, NodeRelease | null>();
   const touched = new Map<string, NodeRelease>();
   for (const { record, attempt, repository } of events) {
@@ -198,7 +203,8 @@ function takeIn(history: ReleaseHistoryWriter, events: readonly ReadEvent[]): vo
     if (known === undefined) {
       const stored = history.find(invocationId, observation);
       initial.set(key, stored);
-      known = stored ?? undefined;
+      /* A copy of a release this machine turned out to make itself: the journal tells it from the start. */
+      known = stored === null || stored.copy ? undefined : stored;
     }
     touched.set(key, {
       /* What was handed over becomes this machine's own once its journal tells of the same release. */
@@ -212,6 +218,7 @@ function takeIn(history: ReleaseHistoryWriter, events: readonly ReadEvent[]): vo
     if (before !== null && canonicalDigest(before) === canonicalDigest(release)) continue;
     history.keep(release);
   }
+  return [...touched.values()];
 }
 
 export interface ReleaseHistoryFollower {
@@ -236,6 +243,7 @@ export function createReleaseHistoryFollower(input: {
   const now = input.now ?? (() => new Date());
   const report = input.report ?? ((line) => console.error(line));
   let followed: Map<string, string> | null = null;
+  const writeCommits = createCommitWriter(root);
 
   /** Takes in the next records of a journal, and says whether it has to be asked again. */
   async function takeNext(
@@ -245,7 +253,7 @@ export function createReleaseHistoryFollower(input: {
       string,
       { readonly projectKey: string; readonly repository: string } | null
     >,
-  ): Promise<{ records: number; more: boolean }> {
+  ): Promise<{ records: number; more: boolean; releases?: ReleaseKey[] }> {
     const cursor = cursors.get(journal.name) ?? null;
     const layout = roots(journal.root);
     const { names, lost } = await tailAfter(layout, cursor);
@@ -260,15 +268,15 @@ export function createReleaseHistoryFollower(input: {
     const taken = await changeReleaseHistory(
       root,
       (history) => {
-        if (history.cursorOf(journal.name) !== cursor) return false;
+        if (history.cursorOf(journal.name) !== cursor) return null;
         if (lost) history.missed(now());
-        takeIn(history, readable);
+        const releases = takeIn(history, readable);
         history.follow(journal.name, last);
-        return true;
+        return releases;
       },
       { now: now() },
     );
-    if (!taken) {
+    if (taken === null) {
       /* Another process took them in, or the history was begun again: go on from where it stands now. */
       const stands = await readFollowedJournals(root);
       cursors.clear();
@@ -284,7 +292,11 @@ export function createReleaseHistoryFollower(input: {
       report(
         `release-history-record-unreadable: ${batch.length - readable.length} record(s) of ${layout.entries} up to ${last}`,
       );
-    return { records: batch.length, more: names.length > batch.length };
+    return {
+      records: batch.length,
+      more: names.length > batch.length,
+      releases: taken,
+    };
   }
 
   return {
@@ -295,25 +307,29 @@ export function createReleaseHistoryFollower(input: {
         followed = await readFollowedJournals(root);
       }
       const cursors = followed;
+      const deployments = await input.deployments();
       const journals: Journal[] = [
         ...(input.publicationRoot === undefined
           ? []
           : [{ name: 'publications', root: input.publicationRoot }]),
-        ...(await input.deployments()).map(deploymentJournal),
+        ...deployments.map(deploymentJournal),
       ];
       const passportCache = new Map<
         string,
         { readonly projectKey: string; readonly repository: string } | null
       >();
       let read = 0;
+      const releases: ReleaseKey[] = [];
       for (const journal of journals) {
         let more = true;
         while (more) {
           const taken = await takeNext(journal, cursors, passportCache);
           read += taken.records;
+          releases.push(...(taken.releases ?? []));
           more = taken.more;
         }
       }
+      await writeCommits(releases, deployments);
       return read;
     },
   };

@@ -8,6 +8,7 @@ import {
   RuntimeTargetLogSliceSchema,
 } from '../owner/owner-outcomes.ts';
 import { redactRuntimeText } from '../target/endpoints.ts';
+import { pageOfFile } from './file-page.ts';
 
 /**
  * A position in a source that may be replaced under the reader.
@@ -143,51 +144,31 @@ export async function readTargetFileLog(input: {
       await handle.close();
     }
   }
-  const raw = buffer.toString('utf8');
   /*
-   * A tail page that started inside a line drops that fragment. The cursor moves
-   * with it, so the next page continues from a line boundary like any other.
+   * A page ends at the last complete line. A half line is not evidence of anything yet, and handing
+   * it over would make the next page begin in the middle of a word. Only a line longer than the page
+   * comes in parts: it would never be complete, and the reader would stop on it for ever.
+   *
+   * A tail page drops the line it began inside and keeps the LAST lines under the ceiling: the point
+   * of asking for the end is the end. A page from the start keeps the first, so the cursor it hands
+   * back is the position after what the reader has actually seen.
    */
-  const trimmedBy =
-    requested === null && input.from === 'end' && offset > 0 ? raw.indexOf('\n') + 1 : 0;
-  const text = raw.slice(trimmedBy);
-  /*
-   * A page ends at the last complete line. A half line is not evidence of
-   * anything yet, and handing it over would make the next page begin in the
-   * middle of a word — which reads as corruption rather than as a page boundary.
-   */
-  const lastBreak = text.lastIndexOf('\n');
-  const complete = lastBreak < 0 ? '' : text.slice(0, lastBreak + 1);
-  const lines = complete.split('\n').filter((line) => line.length > 0);
-  /*
-   * A tail page keeps the LAST lines under the ceiling, not the first: the point of
-   * asking for the end is the end. A page from the start keeps the first, so the
-   * cursor it hands back is the position after what the reader has actually seen.
-   */
-  const selected =
-    requested === null && input.from === 'end'
-      ? lines.slice(Math.max(0, lines.length - input.maxLines))
-      : lines.slice(0, input.maxLines);
-  const consumed = selected.reduce(
-    (bytes, line) => bytes + Buffer.byteLength(line) + 1,
-    0,
-  );
-  /* Where this page ends: after the fragment it dropped and the lines it kept. */
-  const dropped =
-    requested === null && input.from === 'end'
-      ? Buffer.byteLength(complete) -
-        selected.reduce((bytes, line) => bytes + Buffer.byteLength(line) + 1, 0)
-      : 0;
+  const tail = requested === null && input.from === 'end';
+  const page = pageOfFile({
+    bytes: buffer,
+    full: length === input.maxBytes,
+    inside: tail && offset > 0,
+    keep: tail ? 'last' : 'first',
+    maxLines: input.maxLines,
+    secrets: input.secrets ?? [],
+  });
   return RuntimeTargetLogSliceSchema.parse({
     schema: 'runtime-target-log-slice/v1',
     status: input.running === false ? 'ended' : 'live',
     stream: input.stream,
-    lines: selected.map((line) => redactRuntimeText(line, input.secrets ?? [])),
-    cursor: encodeCursor({
-      ...identity,
-      offset: offset + trimmedBy + dropped + consumed,
-    }),
-    byteLength: consumed,
+    lines: page.lines.map((line) => redactRuntimeText(line, input.secrets ?? [])),
+    cursor: encodeCursor({ ...identity, offset: offset + page.end }),
+    byteLength: page.end - page.start,
     /*
      * Where the source ends right now, so a reader that wants only what happens
      * next can jump there in one call instead of paging through the history it

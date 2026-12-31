@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { createServiceIngress, LOCAL_API_VERSION } from '@stitchwire/client';
+import { LOCAL_API_VERSION } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { createHandler } from 'stitchkit/server';
 import { RUNTIME_OWNER_DESCRIPTOR } from '../src/runtime/owner/owner-descriptor.ts';
 import {

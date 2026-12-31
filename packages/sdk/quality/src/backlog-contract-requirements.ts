@@ -2,6 +2,7 @@ import { fieldOf, frontmatterOf, precedes, statusOf } from './backlog-contract-c
 import { participantsOf } from './backlog-contract-journal.ts';
 import type { BacklogFinding } from './backlog-contract-schema.ts';
 import { type BacklogStage, BacklogStageSchema } from './backlog-reference.ts';
+import { owes } from './backlog-task-requirement.ts';
 import { TIMESTAMP } from './document-time.ts';
 import type { RequirementBasis } from './passport-rules-schema.ts';
 import { TASK_CATEGORIES } from './task-category.ts';
@@ -12,33 +13,6 @@ const VOCABULARIES: Readonly<Record<string, readonly string[]>> = {
   category: TASK_CATEGORIES,
   priority: TASK_PRIORITIES,
 };
-
-type DatedRequirement = { field: string; since: string; basis?: RequirementBasis };
-
-/**
- * Whether a task owes a dated requirement, and the sentence that says why.
- *
- * `created` asks it of work written from the threshold; `updated` asks it of every unclosed task
- * edited from the threshold, and a closed record — never edited again — is not asked. A task
- * without the date the basis reads falls under the requirement, because nothing places it before.
- */
-function owes(
-  text: string,
-  requirement: DatedRequirement,
-  closedRecord: boolean,
-): { owed: false } | { owed: true; dated: string } {
-  const basis = requirement.basis ?? 'created';
-  if (basis === 'updated' && closedRecord) return { owed: false };
-  const date = fieldOf(text, basis);
-  if (date !== null && precedes(date, requirement.since)) return { owed: false };
-  return {
-    owed: true,
-    dated:
-      date === null
-        ? `has no ${basis} date, and an undated task falls under every requirement because nothing places it before one`
-        : `${basis} ${date}`,
-  };
-}
 
 /**
  * What a document owes because of where it sits.

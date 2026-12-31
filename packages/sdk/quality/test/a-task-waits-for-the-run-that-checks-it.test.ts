@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { until } from '../../../../test/fixtures/until.ts';
@@ -164,6 +164,89 @@ test('an item two runs prove is closed by the second, and both are its evidence'
   expect(await settle()).toContain('one.md is done');
   expect(await read('done')).toMatch(/Verified: `desktop` passed, .*; `phone` passed, /);
   expect(await settle()).toBe('no task waits for a run');
+});
+
+test('a run of a copy of the tree tells the tasks of the project it names', async () => {
+  const { root, task, places, read } = await written();
+  await task(FIRST, 'check', 'one', '--run', 'app');
+  const since = checkInstant(/since: (.+)/.exec(await read('in-progress'))?.[1] ?? '');
+  await until(() => since !== null && Date.now() >= since);
+  const above = path.dirname(root);
+  const copy = path.join(above, '../copy-of-the-tree');
+  const node = path.join(above, 'node');
+  await mkdir(copy, { recursive: true });
+  await mkdir(path.join(node, 'etc/stitch'), { recursive: true });
+  await writeFile(path.join(node, 'etc/stitch/projects'), `${above}\n`);
+  const run = (project: string) =>
+    runProcess(
+      [
+        process.execPath,
+        '-e',
+        `const { runNodePlaceCli } = await import(${JSON.stringify(RUN_CLI)});
+         process.exit(await runNodePlaceCli(${JSON.stringify([
+           ...['--label', 'app', '--kind', 'build', '--observe-only'],
+           ...['--project', project, '--', 'true'],
+         ])}, { namedRunDirectory: ${JSON.stringify(path.join(above, 'named-runs'))} }));`,
+      ],
+      copy,
+      { environmentWith: { ...owner, DEVKIT_NODE_ROOT: node } },
+    );
+  const unknown = await run('nobody');
+  expect(unknown.exitCode).toBe(0);
+  expect(unknown.stderr).toContain(
+    `task-project-not-found: nobody is not in ${copy}, and ${above} has no checkout of it`,
+  );
+  expect(await places()).toEqual({ 'in-progress': ['one.md'] });
+  const told = await run('example');
+  expect(told.exitCode).toBe(0);
+  expect(told.stderr).toContain('one.md is done');
+  expect(await places()).toEqual({ done: ['one.md'] });
+});
+
+test('the parts of a check may pass in several runs of one delivery, and of no other', async () => {
+  const { task, ran, settle, read } = await written();
+  const [delivery, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  const of = (id: string) => ({ deliveries: [id] });
+  await task(FIRST, 'check', 'one', '--run', 'app', '--parts', 'speech,notch,settings');
+  await ran('app', -1, { settings: 'passed' }, of(delivery));
+  await ran('app', 1, { settings: 'passed' }, of(other));
+  await ran('app', 2, { settings: 'passed' });
+  const first = await ran('app', 3, { speech: 'passed', notch: 'skipped' }, of(delivery));
+  const second = await ran('app', 4, { notch: 'passed' }, of(delivery));
+  expect(await settle()).toContain('app: no-such-part: speech, settings');
+  /* What failed is asked of the newest run that reached it. */
+  await ran('app', 5, { settings: 'failed' }, of(delivery));
+  const third = await ran('app', 6, { settings: 'passed' }, of(delivery));
+  expect(await settle()).toContain('one.md is done');
+  const ids = [third, second, first].map(({ id }) => `\`${id}\``).join(', ');
+  expect(await read('done')).toMatch(
+    new RegExp(`Verified: \`app\` \\(speech, notch, settings\\) passed, .*, ${ids}\n`),
+  );
+});
+
+test('a part that failed in one run of a delivery returns the task', async () => {
+  const { task, ran, settle, read } = await written();
+  const deliveries = [crypto.randomUUID()];
+  await task(FIRST, 'check', 'one', '--run', 'app', '--parts', 'speech,notch');
+  await ran('app', 1, { speech: 'failed' }, { deliveries });
+  await ran('app', 2, { notch: 'passed' }, { deliveries });
+  expect(await settle()).toContain('one.md is returned');
+  expect(await read('in-progress')).toMatch(/failed: .*\(speech\) failed, /);
+});
+
+test('an item closed by hand waits for no run', async () => {
+  const { task, list, tasks, read } = await written();
+  await task(FIRST, 'check', 'one', '--run', 'app');
+  expect(await list()).toEqual([{ stage: 'in-progress', work: 'checking' }]);
+  const [name = ''] = await readdir(path.join(tasks, 'in-progress'));
+  const file = path.join(tasks, 'in-progress', name);
+  const waiting = await readFile(file, 'utf8');
+  await writeFile(file, waiting.replace('- [ ] Both read', '- [x] Both read'));
+  expect(await list()).toEqual([{ stage: 'in-progress', work: 'writing' }]);
+  await writeFile(file, waiting);
+  expect((await task(FIRST, 'tick', 'one', 'a1', '`body.md`')).exitCode).toBe(0);
+  expect(await list()).toEqual([{ stage: 'in-progress', work: 'writing' }]);
+  expect(await read('in-progress')).not.toContain('checked-by');
 });
 
 test('what waits for no run stays open, and a check nobody can read is named', async () => {

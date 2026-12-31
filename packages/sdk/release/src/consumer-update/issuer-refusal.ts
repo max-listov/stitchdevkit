@@ -1,4 +1,4 @@
-import { wireServiceFailureOf } from '../node/service/wire-service-failure.ts';
+import { extractWireServiceError } from '@stitchwire/client';
 
 /**
  * The Wire nodes among `visibleNodes` that can be the machine `originHost` labels: the node id
@@ -38,7 +38,8 @@ export function issuerRefusalDetail(
     originHost?: string | null;
   },
 ): string | null {
-  const failure = wireServiceFailureOf(cause);
+  /* By its shape, so an error of another installed copy of the client is known too. */
+  const failure = extractWireServiceError(cause)?.outcome;
   if (failure?.code === 'unsupported' && failure.refusal === 'none') {
     const origin = input.originHost ?? null;
     const issuing = origin === null ? [] : nodesOfHost(origin, input.visibleNodes);
@@ -52,8 +53,7 @@ export function issuerRefusalDetail(
         : `; the Wire nodes it sees: ${[...new Set(input.visibleNodes)].sort().join(', ')}. Pass the one that serves the origin as --issuer`
     }`;
   }
-  if (failure === null || failure.code !== 'denied' || failure.refusal !== 'policy')
-    return null;
+  if (failure?.code !== 'denied' || failure.refusal !== 'policy') return null;
   if (input.issuer === input.selfNode || input.visibleNodes.includes(input.issuer))
     return null;
   const nodes = [...new Set([input.selfNode, ...input.visibleNodes])].sort();

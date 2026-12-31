@@ -13,6 +13,7 @@ const CheckIdSchema = z.enum([
   'damaged-file',
   'foreign-signature',
   'another-version',
+  'refused-download',
   'foreign-command',
   'earlier-installation',
   'two-signatures',

@@ -17,10 +17,11 @@ import { ReleaseIntentDeclarationSchema } from '../release/intent-evidence.ts';
 import {
   isReleaseLifecycleNotifier,
   type ReleaseLifecycleNotifier,
-  ReleaseLifecycleTopicSchema,
 } from '../release/lifecycle-notification.ts';
+import { ReleaseLifecycleTopicSchema } from '../release/lifecycle-topic.ts';
 import { releaseProbeDependencyClosure } from '../release/probe-selection.ts';
-import { ReleaseCommandSchema, TransportGateEvidenceSchema } from './schema-core.ts';
+import { ReleaseCommandSchema } from './release-command-name.ts';
+import { TransportGateEvidenceSchema } from './schema-core.ts';
 
 export const ReleaseOptionsSchema = z
   .object({

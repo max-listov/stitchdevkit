@@ -1,5 +1,10 @@
-import { createServiceFetch, type WireClient } from '@stitchwire/client';
+import {
+  createServiceFetch,
+  type ServiceClientTrace,
+  type WireClient,
+} from '@stitchwire/client';
 import { z } from 'zod';
+import type { HostAppsLogSlice } from '../../host-apps/contract-events.ts';
 import type { NodeReadDelivery } from '../read/read-only-client.ts';
 import { requestHostAppsSnapshot } from '../resident/node-read-snapshot-encoding.ts';
 import {
@@ -7,6 +12,7 @@ import {
   type ServiceOperationStream,
 } from '../service/service-operation-stream.ts';
 import { type WorktreeFrame, WorktreeFrameSchema } from '../worktree/observer.ts';
+import { HOST_APPS_LOG_FOLLOW, nodeObservationContract } from './contract.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from './descriptor.ts';
 
 const NODE_OBSERVATION_BASE_URL = 'http://example.invalid';
@@ -17,11 +23,14 @@ const OldSnapshotInputRefusalSchema = z.object({
 export function createNodeObservationWireDelivery(input: {
   client: Pick<WireClient, 'invokeService' | 'stream'>;
   target: string;
+  /** Told how each call went on the wire, a failed one too: its id, how long it took and who ended it. */
+  onTrace?: (trace: ServiceClientTrace) => void;
 }): NodeReadDelivery {
   const fetchOwner = createServiceFetch(input.client, {
     to: input.target,
     descriptor: NODE_OBSERVATION_DESCRIPTOR,
     baseUrl: NODE_OBSERVATION_BASE_URL,
+    ...(input.onTrace ? { onTrace: input.onTrace } : {}),
   });
   const delivery: NodeReadDelivery = async (request, options) => {
     const operation = NODE_OBSERVATION_DESCRIPTOR.operations.find(
@@ -81,8 +90,71 @@ export function observeNodeWorktree(input: {
   requestId?: string;
   signal?: AbortSignal;
 }): NodeWorktreeObservation {
+  const endpoint = nodeObservationContract.endpoints['worktree-observe'];
+  return createServiceOperationStream({
+    open: (signal) =>
+      postNodeObservation(
+        input,
+        'worktree-observe',
+        {
+          requestId: input.requestId ?? crypto.randomUUID(),
+          root: input.root,
+          witnesses: [...(input.witnesses ?? [])],
+        },
+        signal,
+      ),
+    item: WorktreeFrameSchema,
+    maxFrameBytes: endpoint.stream.maxFrameBytes,
+    ...(input.signal ? { signal: input.signal } : {}),
+    name: 'node-worktree-observation',
+  });
+}
+
+export type HostAppsLogStream = ServiceOperationStream<HostAppsLogSlice>;
+
+/**
+ * Be sent the log of one managed application, a slice each time it writes.
+ *
+ * The first frame comes at once and carries a cursor also when it has no lines; a quiet
+ * application sends nothing more. `gap`, `expired` and `unavailable` are last: read again without
+ * a cursor. The node ends the stream after ten minutes at most, while the last cursor is still
+ * kept, so the next stream opened with it goes on where this one stopped.
+ */
+export function followHostAppsLogs(input: {
+  client: Pick<WireClient, 'invokeService' | 'stream'>;
+  target: string;
+  /** The application, by its full selector, its alias or `alias/process`. */
+  app: string;
+  lines?: number;
+  cursor?: string;
+  requestId?: string;
+  signal?: AbortSignal;
+}): HostAppsLogStream {
+  const endpoint = nodeObservationContract.endpoints[HOST_APPS_LOG_FOLLOW];
+  const payload = endpoint.input.parse({
+    requestId: input.requestId ?? crypto.randomUUID(),
+    target: input.app,
+    ...(input.lines === undefined ? {} : { lines: input.lines }),
+    ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+  });
+  return createServiceOperationStream({
+    open: (signal) => postNodeObservation(input, HOST_APPS_LOG_FOLLOW, payload, signal),
+    item: endpoint.stream.item,
+    maxFrameBytes: endpoint.stream.maxFrameBytes,
+    ...(input.signal ? { signal: input.signal } : {}),
+    name: 'host-apps-log-follow',
+  });
+}
+
+/** Open one streaming operation of the node's observation service. */
+function postNodeObservation(
+  input: { client: Pick<WireClient, 'invokeService' | 'stream'>; target: string },
+  operation: string,
+  payload: unknown,
+  signal: AbortSignal,
+): Promise<Response> {
   const declared = NODE_OBSERVATION_DESCRIPTOR.operations.find(
-    (entry) => entry.id === 'worktree-observe',
+    (entry) => entry.id === operation,
   );
   if (!declared) throw new Error('node-observation-operation-undeclared');
   const fetchOwner = createServiceFetch(input.client, {
@@ -90,23 +162,12 @@ export function observeNodeWorktree(input: {
     descriptor: NODE_OBSERVATION_DESCRIPTOR,
     baseUrl: NODE_OBSERVATION_BASE_URL,
   });
-  return createServiceOperationStream({
-    open: (signal) =>
-      fetchOwner(
-        new Request(new URL(declared.path, NODE_OBSERVATION_BASE_URL).toString(), {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            requestId: input.requestId ?? crypto.randomUUID(),
-            root: input.root,
-            witnesses: [...(input.witnesses ?? [])],
-          }),
-          signal,
-        }),
-      ),
-    item: WorktreeFrameSchema,
-    maxFrameBytes: declared.limits.responseBytes,
-    ...(input.signal ? { signal: input.signal } : {}),
-    name: 'node-worktree-observation',
-  });
+  return fetchOwner(
+    new Request(new URL(declared.path, NODE_OBSERVATION_BASE_URL).toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  );
 }

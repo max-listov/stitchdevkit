@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { gitQuery } from './git-query.ts';
-import type { SemanticFinding } from './semantic-policy.ts';
+import { findClientRightsByHand } from './semantic-client-rights.ts';
+import { isProductSource, type SemanticFinding } from './semantic-policy.ts';
 import { findShadowedContractTypes } from './semantic-shadowed-contract-types.ts';
 import {
   findUnusedExports,
@@ -17,7 +18,7 @@ export async function repositoryRoot(cwd: string): Promise<string> {
 
 /**
  * The rules that judge a module by the rest of the repository (`unused-export`,
- * `shadowed-contract-type`), over the scanned files, read once for both.
+ * `shadowed-contract-type`, `client-rights-by-hand`), over the scanned files, read once for all.
  */
 export async function findWorkspaceModuleFindings(input: {
   root: string;
@@ -40,5 +41,8 @@ export async function findWorkspaceModuleFindings(input: {
     ...unused.idleExemptions.map(as('unused-export')),
     ...shadowed.shadowed.map(as('shadowed-contract-type')),
     ...shadowed.idleExemptions.map(as('shadowed-contract-type')),
+    ...findClientRightsByHand(workspace, input.files, isProductSource).map(
+      as('client-rights-by-hand'),
+    ),
   ];
 }

@@ -1,7 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import type { ReleasePublicationIdentity } from '../../contract/observation.ts';
-import { readPublicationTransitions } from '../../publication/transition-read.ts';
+import { readRecentPublicationTransitions } from '../../publication/transition-read.ts';
 import { settledDirectoryFingerprint } from '../../system/settled-directory.ts';
 import {
   observationJournalTail,
@@ -94,7 +94,7 @@ async function foldRecentPublications(
   const tail = await observationJournalTail(layout, null);
   if (tail.status !== 'ok') return [];
   const latest = new Map<string, RecentPublication>();
-  for (const outcome of await readPublicationTransitions(
+  for (const outcome of await readRecentPublicationTransitions(
     layout,
     tail.names.slice(-window),
   )) {

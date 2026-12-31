@@ -11,11 +11,11 @@ import {
   EpochBaselineSchema,
   EpochOpenRequestSchema,
   EpochOpenResultSchema,
-  ExtraLogDeclarationSchema,
   ResetOutcomeSchema,
   ResetPreviewSchema,
   UnavailableLogSourceSchema,
 } from './baseline-contract.ts';
+import { ExtraLogDeclarationSchema } from './declaration-contract.ts';
 import { EpochWindowResultSchema } from './window-contract.ts';
 
 /**

@@ -10,7 +10,7 @@ import {
 import type { DocumentVocabulary } from './document-vocabulary.ts';
 import { splitExecutorProse } from './executor-prose.ts';
 import { releaseRequirementsOf } from './release-requirements.ts';
-import { taskBodyOf } from './task-body.ts';
+import { type TaskBodyItem, taskBodyOf } from './task-body.ts';
 import { type BodyLines, bodyLines } from './task-body-lines.ts';
 import {
   type TaskCard,
@@ -20,7 +20,7 @@ import {
   type TaskProgress,
 } from './task-card-schema.ts';
 import { TASK_CATEGORY_REPLACEMENTS, TaskCategorySchema } from './task-category.ts';
-import { TaskChecksSchema } from './task-check.ts';
+import { type TaskCheck, TaskChecksSchema } from './task-check.ts';
 import { TaskFootprintSchema } from './task-footprint.ts';
 import { mendTaskHeader, type TaskHeader, taskHeaderOf } from './task-header.ts';
 import { type PlainHeader, readPlainHeader } from './task-header-plain.ts';
@@ -245,7 +245,7 @@ function firstHeading({ lines }: BodyLines): string | null {
   return null;
 }
 
-function progressOf(body: BodyLines, vocabulary: DocumentVocabulary): TaskProgress {
+function progressOf(items: readonly TaskBodyItem[]): TaskProgress {
   const progress = {
     plan: { done: 0, total: 0 },
     acceptance: { done: 0, total: 0 },
@@ -254,7 +254,7 @@ function progressOf(body: BodyLines, vocabulary: DocumentVocabulary): TaskProgre
     rejected: 0,
     rollout: 0,
   };
-  for (const item of taskBodyOf(body, vocabulary).items) {
+  for (const item of items) {
     if (item.state === 'moved' || item.state === 'rejected') {
       progress[item.state] += 1;
       continue;
@@ -267,6 +267,21 @@ function progressOf(body: BodyLines, vocabulary: DocumentVocabulary): TaskProgre
     if (item.fields.some((field) => field.key === 'rollout')) progress.rollout += 1;
   }
   return progress;
+}
+
+/** The checks without the items somebody closed since: what is closed waits for no run. */
+function stillAwaited(
+  checks: readonly TaskCheck[],
+  items: readonly TaskBodyItem[] | null,
+): TaskCheck[] {
+  const isClosed = (words: string) => {
+    const [only, ...others] = (items ?? []).filter(({ text }) => text.includes(words));
+    return only !== undefined && others.length === 0 && only.state !== 'open';
+  };
+  return checks.flatMap((check) => {
+    const left = check.items.filter((words) => !isClosed(words));
+    return left.length === 0 ? [] : [{ ...check, items: left }];
+  });
 }
 
 /**
@@ -290,6 +305,7 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
     plain,
   );
   const has = (field: string) => Object.hasOwn(fields.values, field);
+  const items = vocabulary === null ? null : taskBodyOf(body(), vocabulary).items;
   const relations =
     header === null
       ? { entries: [], issues: [] }
@@ -316,6 +332,7 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
     file: input.file,
     title:
       fields.prose('title') ?? firstHeading(body()) ?? place.name.replace(/\.md$/, ''),
+    id: fields.text('id'),
     description: fields.prose('description'),
     type: fields.text('type'),
     status: fields.text('status'),
@@ -335,8 +352,6 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
     effort: fields.text('effort'),
     impact: fields.prose('impact'),
     defrost: fields.prose('defrost'),
-    workItemId: fields.text('workItemId'),
-    handoffId: fields.text('handoffId'),
     implementationRepository: fields.text('implementation-repository'),
     voices: fields.list('voices', splitReferenceValue),
     tags: fields.list('tags', splitReferenceValue),
@@ -349,12 +364,12 @@ export function readTaskCard(input: TaskCardInput): TaskCard {
       waiting === null
         ? []
         : [...waiting.errors, ...waiting.rejected.flatMap((entry) => entry.issues)],
-    checkedBy: fields.shaped('checked-by', TaskChecksSchema) ?? [],
+    checkedBy: stillAwaited(fields.shaped('checked-by', TaskChecksSchema) ?? [], items),
     releaseRequirements: release?.status === 'valid' ? release.requirements : [],
     releaseRequirementIssues: release?.status === 'invalid' ? release.issues : [],
     footprint: fields.shaped('footprint', TaskFootprintSchema),
     participants: fields.participants(),
-    progress: vocabulary === null ? null : progressOf(body(), vocabulary),
+    progress: items === null ? null : progressOf(items),
     header: fields.values,
     errors: fields.errors,
   });

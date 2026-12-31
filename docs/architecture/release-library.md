@@ -4,7 +4,7 @@ description: One declaration of tags, packages, proofs, signer and order, and th
 type: architecture
 status: active
 created: 2026-12-03
-updated: 2026-12-27 13:54 +04:00
+updated: 2027-01-01 02:51 +04:00
 ---
 
 # Library publication primitive
@@ -56,7 +56,8 @@ named like one of the primitive's (`library-stage-reserved`) and two stages of o
 3. every `node-receipt` proof;
 4. the wait for every `workflow-run` proof;
 5. `commit`, `tag`, `push` — the candidate adopted, every tag of the run made after every proof is asked
-   again, and the branch and all tags pushed in one atomic push;
+   again, and the branch and all tags pushed in one atomic push. No tag is made while the common list of an open
+   batch of the repository holds the release ([task-cards.md](./task-cards.md#a-release-waits-for-the-list));
 6. the library's assets stage, when the node builds them;
 7. `github-release` (the draft of node-built assets), `npm`, `verify`, and `publish-release` for a
    draft the stage opens;

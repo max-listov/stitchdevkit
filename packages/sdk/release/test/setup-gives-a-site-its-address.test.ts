@@ -224,15 +224,16 @@ test('an environment file is merged on the node, and its answer names keys and n
   expect(await installEnvironmentFile(held, null)).toMatchObject({ keys: [] });
   const first = path.join(root, 'first.env');
   const second = path.join(root, 'second.env');
-  await writeFile(first, 'TOKEN=one\nREGION=north\n');
-  await writeFile(second, 'TOKEN=two\n');
+  await writeFile(first, 'TOKEN=first-token\nREGION=north-region\n');
+  await writeFile(second, 'TOKEN=second-token\n');
   await installEnvironmentFile(held, first);
   const answer = await installEnvironmentFile(held, second);
   expect([...answer.keys].sort()).toEqual(['REGION', 'TOKEN']);
-  expect(JSON.stringify(answer)).not.toMatch(/two|north/);
+  /* The answer names a temporary folder with random letters, so a value is longer than those. */
+  expect(JSON.stringify(answer)).not.toMatch(/second-token|north-region/);
   const text = await readFile(held, 'utf8');
-  expect(text).toContain('two');
-  expect(text).toContain('north');
+  expect(text).toContain('second-token');
+  expect(text).toContain('north-region');
   expect((await stat(held)).mode & 0o777).toBe(0o600);
   /* Asked without a file, it leaves the one that is there. */
   await installEnvironmentFile(held, null);

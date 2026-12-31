@@ -71,7 +71,7 @@ export const LineChartSchema = z.strictObject({
 });
 export type LineChart = z.output<typeof LineChartSchema>;
 
-/** A column for every point. What a column is made of is told by `parts`. */
+/** A column for every point. What a number is made of is told by `bars`. */
 export const ColumnsChartSchema = z.strictObject({
   kind: z.literal('columns'),
   ...said,
@@ -84,42 +84,28 @@ export type ColumnsChart = z.output<typeof ColumnsChartSchema>;
 /** `cells` draws a value as cells a reader can count; `bars` is the usual look. */
 const ChartLookSchema = z.enum(['bars', 'cells']).default('bars');
 
-/** Names compared by one number. */
+/**
+ * A name with one number, or with a number for each of `parts`. A part that was not measured leaves no whole, so
+ * only `value` may be null.
+ */
+export const ChartRowSchema = z.strictObject({
+  name: words(80),
+  value: ChartValueSchema.optional(),
+  values: z.array(z.number().nonnegative()).min(2).max(4).optional(),
+  note: words(80).optional(),
+});
+export type ChartRow = z.output<typeof ChartRowSchema>;
+
+/** Names compared by how much they have. A row may say what its number is made of. */
 export const BarsChartSchema = z.strictObject({
   kind: z.literal('bars'),
   ...said,
   look: ChartLookSchema,
-  rows: z
-    .array(
-      z.strictObject({
-        name: words(80),
-        value: ChartValueSchema,
-        note: words(80).optional(),
-      }),
-    )
-    .min(2)
-    .max(16),
+  /** The names of `values`, the same for every row that has them. */
+  parts: z.array(words(60)).min(2).max(4).optional(),
+  rows: z.array(ChartRowSchema).min(1).max(16),
 });
 export type BarsChart = z.output<typeof BarsChartSchema>;
-
-/** Wholes made of the same parts. A part that was not measured leaves no whole, so it has no null. */
-export const PartsChartSchema = z.strictObject({
-  kind: z.literal('parts'),
-  ...said,
-  look: ChartLookSchema,
-  parts: z.array(words(60)).min(2).max(4),
-  rows: z
-    .array(
-      z.strictObject({
-        name: words(80),
-        values: z.array(z.number().nonnegative()).min(2).max(4),
-        note: words(80).optional(),
-      }),
-    )
-    .min(1)
-    .max(12),
-});
-export type PartsChart = z.output<typeof PartsChartSchema>;
 
 type Where = readonly (string | number)[];
 
@@ -191,18 +177,37 @@ function judgePoints(chart: LineChart | ColumnsChart, context: z.RefinementCtx):
   });
 }
 
-function judgeBars(
-  { rows, absent, look, unit }: BarsChart,
+function judgeRow(
+  { value, values }: ChartRow,
+  parts: readonly string[] | undefined,
+  where: Where,
   context: z.RefinementCtx,
 ): void {
-  judgeNames(namesOf(rows), 'rows', context);
-  judgeValues(
-    rows.map(({ value }) => value),
-    absent,
-    ['rows'],
-    context,
-  );
-  if (look === 'cells' && (unit !== '%' || rows.some(({ value }) => (value ?? 0) > 100)))
+  if (values === undefined) {
+    if (value === undefined)
+      refuse(
+        context,
+        where,
+        'has no number: write value, or values with one for each part',
+      );
+    return;
+  }
+  const at = [...where, 'values'];
+  if (value !== undefined)
+    refuse(context, where, 'has both value and values: write one of them');
+  if (parts !== undefined && values.length !== parts.length)
+    refuse(context, at, `${values.length} values for ${parts.length} parts`);
+  if (values.every((part) => part === 0))
+    refuse(context, at, 'the whole is zero: leave the row out');
+}
+
+/** Cells are counted: a share of a hundred in a row of one number, and one unit each in a row of parts. */
+function judgeCells({ rows, unit }: BarsChart, context: z.RefinementCtx): void {
+  const inParts = rows.filter(({ values }) => values !== undefined).length;
+  if (inParts === rows.length) return;
+  if (inParts > 0)
+    refuse(context, ['look'], 'cells need value in every row, or values in every row');
+  else if (unit !== '%' || rows.some(({ value }) => (value ?? 0) > 100))
     refuse(
       context,
       ['look'],
@@ -210,26 +215,43 @@ function judgeBars(
     );
 }
 
-function judgeParts({ parts, rows }: PartsChart, context: z.RefinementCtx): void {
-  judgeNames(parts, 'parts', context);
+function judgeBars(chart: BarsChart, context: z.RefinementCtx): void {
+  const { rows, parts, absent, look } = chart;
   judgeNames(namesOf(rows), 'rows', context);
-  rows.forEach(({ values }, at) => {
-    const where = ['rows', at, 'values'];
-    if (values.length !== parts.length)
-      refuse(context, where, `${values.length} values for ${parts.length} parts`);
-    if (values.every((value) => value === 0))
-      refuse(context, where, 'the whole is zero: leave the row out');
+  if (parts !== undefined) judgeNames(parts, 'parts', context);
+  rows.forEach((row, at) => {
+    judgeRow(row, parts, ['rows', at], context);
   });
+  const hasParts = rows.some(({ values }) => values !== undefined);
+  if (hasParts && parts === undefined)
+    refuse(context, ['parts'], 'a row has values: name its parts here');
+  if (!hasParts && parts !== undefined)
+    refuse(context, ['parts'], 'no row has values: leave parts out');
+  if (!hasParts && rows.length === 1)
+    refuse(context, ['rows'], 'one number is not compared with anything: add a row');
+  const single = rows.flatMap(({ value }) => (value === undefined ? [] : [value]));
+  if (!hasParts) judgeValues(single, absent, ['rows'], context);
+  else if (single.includes(null) && absent === undefined)
+    refuse(context, ['absent'], 'a value is null: say in absent what the gap means');
+  if (look === 'cells') judgeCells(chart, context);
+}
+
+const CHART_KINDS = 'line, columns or bars';
+
+/** Why a chart of an unknown kind is refused. `parts` was a kind of its own before 0.338.0. */
+function unknownKind(input: unknown): string {
+  const kind = z.looseObject({ kind: z.unknown() }).safeParse(input).data?.kind;
+  return kind === 'parts'
+    ? 'parts is written as bars now: "kind": "bars", with the same parts and rows'
+    : `is one of ${CHART_KINDS}`;
 }
 
 /** A chart (`chart`): `kind` says what the numbers are, and the reader draws it. */
 export const ChartSchema = z
-  .discriminatedUnion('kind', [
-    LineChartSchema,
-    ColumnsChartSchema,
-    BarsChartSchema,
-    PartsChartSchema,
-  ])
+  .discriminatedUnion('kind', [LineChartSchema, ColumnsChartSchema, BarsChartSchema], {
+    error: ({ code, input }) =>
+      code === 'invalid_union' ? unknownKind(input) : undefined,
+  })
   .superRefine((chart, context) => {
     switch (chart.kind) {
       case 'line':
@@ -237,11 +259,20 @@ export const ChartSchema = z
         return judgePoints(chart, context);
       case 'bars':
         return judgeBars(chart, context);
-      case 'parts':
-        return judgeParts(chart, context);
     }
   });
 export type Chart = z.output<typeof ChartSchema>;
+
+const EarlierPartsSchema = z.looseObject({ kind: z.literal('parts') });
+
+/**
+ * A chart said or written before 0.338.0, as it is written now: `parts` was a kind of its own with the same rows.
+ * An answer of an agent cannot be written again, so what was drawn once is still drawn.
+ */
+export function chartAsWrittenNow(raw: unknown): unknown {
+  const earlier = EarlierPartsSchema.safeParse(raw);
+  return earlier.success ? { ...earlier.data, kind: 'bars' } : raw;
+}
 
 /** The most values a chart inside a tile has, by its kind: more of them do not fit its width. */
 const TILE_VALUES = { line: 120, columns: 31, bars: 6, parts: 4 };

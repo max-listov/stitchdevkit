@@ -8,6 +8,7 @@ import {
 } from '../../../src/command.ts';
 import { nodeTargetRoot } from '../../../src/node-target-root.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
+import { thisAccountName } from '../../../src/this-account.ts';
 import { isJournalctlNoMatchExit } from '../foreign-text/journalctl.ts';
 import {
   parsePropertyRecords,
@@ -364,7 +365,7 @@ export function createDefaultDevStandHostDriver(
     lookupGroup: overrides.lookupGroup ?? lookupPosixGroup,
     previewIdentity:
       overrides.previewIdentity ??
-      (() => ({ user: os.userInfo().username, group: os.userInfo().username })),
+      (() => ({ user: thisAccountName(), group: thisAccountName() })),
     runSystemctl,
     runJournalctlCapture:
       overrides.runJournalctlCapture ??

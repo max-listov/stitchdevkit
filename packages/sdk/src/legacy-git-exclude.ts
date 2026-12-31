@@ -1,6 +1,5 @@
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import {
   ambientEnvironmentWithoutInspector,
   commandText,
@@ -8,6 +7,7 @@ import {
 } from './command.ts';
 import { relativePosix } from './consumer-manifest-discovery.ts';
 import { readTextOrNull } from './fs-presence.ts';
+import { writeProjectFile } from './project-file.ts';
 
 /**
  * Single fenced block shared by retired `.devkit/trials/` and `.devkit/dev-tarballs/` entries
@@ -102,5 +102,5 @@ export async function removeLegacyGitExclude(
   if (existing === null) return;
   const next = stripExcludePatterns(existing, target.patterns);
   if (next === existing) return;
-  await writeFileAtomic(target.excludeFile, next);
+  await writeProjectFile(target.excludeFile, next);
 }

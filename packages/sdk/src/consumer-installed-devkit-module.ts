@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFile } from './bounded-file.ts';
 import { formatInstallError, relativePosix } from './consumer-manifest-discovery.ts';
+import { INSTALLED_PACKAGE_FILE } from './file-snapshot.ts';
 import { isMissing } from './fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from './package-identity.ts';
 
@@ -111,7 +112,11 @@ export async function verifyInstalledDevModuleAtManifest(input: {
   const manifestPath = path.join(located.resolved, 'package.json');
   let raw: string;
   try {
-    raw = await readBoundedRegularFile(manifestPath, MANIFEST_MAX_BYTES);
+    raw = await readBoundedRegularFile(
+      manifestPath,
+      MANIFEST_MAX_BYTES,
+      INSTALLED_PACKAGE_FILE,
+    );
   } catch (cause) {
     return `installed ${DEVKIT_PACKAGE_NAME} package.json cannot be read (${formatInstallError(cause)})`;
   }

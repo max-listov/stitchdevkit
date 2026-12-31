@@ -4,7 +4,7 @@ description: Manifest-authorized host inventory, observation, logs, reconciliati
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-19 23:30 +04:00
+updated: 2026-12-30 14:09 +04:00
 ---
 
 # Host applications operator surface
@@ -47,7 +47,13 @@ that timer was half of what it spent: on a Linux node under its usual polling, t
 the heap grows. Likewise, mimalloc v3 spawns a `mi-scavenger` thread waking every 100 ms to scan
 arena bitmaps (~0.55% of a core continuously); `MIMALLOC_SCAVENGER=0` disables only that periodic
 polling thread while leaving normal allocator purging (`purge_delay` and `purge_decommits`) intact
-so RSS stays bounded.
+so RSS stays bounded. The service takes both out of its environment once it runs, so a program it
+starts does not inherit them.
+
+Less memory is not to be had by more switches. The reader holds 117 to 167 MB on a Linux node, of which
+50 MB is live heap. Tried on the live service (2026-12-30): without the optimizing compiler and with a
+heap sized for 200 MB of memory it held 117 MB at 2.96% of a core, and with a collection every 8 MB
+145 MB at 2.94%, against 167 MB at 2.38%.
 
 What the resident reads on every request — the stat fingerprints of its caches, small declared files
 (`readBoundedRegularBytes`), dev stand units, the anchored walks of recoverable paths and the walk
@@ -705,6 +711,44 @@ things, and
 they must not be confused: for such a service the only real protection is not to print the secret, and it
 is fixed in the service, not by the node profile and not by this mechanism.
 
+### Following a log
+
+A panel that shows a live log subscribes to it. The node reads the log when it changes and at no other
+time, so an open panel over a quiet service costs neither calls nor reads.
+
+| Log | Operation | Client | Frame |
+|---|---|---|---|
+| A declared target | `target-logs-follow` of the runtime owner | `followTargetLogs(definitionId, actionId, stream, options)` of `createRuntimeOwnerWireClient` | `runtime-target-log-slice/v1` |
+| A target the node only sees | the same | `followObservedTargetLogs(observationId, stream, options)` | the same |
+| A managed application, a dev stand or a quick run | `host-apps-log-follow` of the node observation service | `followHostAppsLogs({ client, target, app, lines, cursor })` of `stitchdevkit/release/read-only/wire-client` | `host-apps-log-slice/v1` |
+
+Each call returns `{ frames, close }`. A frame is exactly what the one-shot read of the same log answers,
+and the one-shot reads stay as they are.
+
+- **The first frame comes at once**, the newest page or what follows the cursor that was passed. It is
+  sent also without lines, because it carries the cursor. After it a frame means new lines or something to
+  say instead of them.
+- **What wakes the reader.** A file is watched by the system. The journal of a unit is waited on by one
+  `journalctl --follow` of that unit, so what other units write wakes nobody. A container is waited on by
+  `logs --follow`, and by its next start once it has stopped. A log written without a stop is read four
+  times a second at most.
+- **A replaced or shortened source** is said as `truncated`, and the frames go on from its new beginning.
+  A declared file that is not there yet is `not-found` once, and is waited for.
+- **A line of a file longer than the page** comes in parts, each as a line of its own, and a secret is
+  never divided between two parts. The end of a line that is still being written waits for its newline.
+- **Whose log it is** stays checked. A release that replaces a managed application wakes the reader as a
+  line does, and the reader answers `gap`.
+- **Last frames** are `observation-expired`, `unsupported` and a target the node does not have, and for an
+  application `gap`, `expired` and `unavailable`. Read again without a cursor, or list the targets again. A
+  sighting is asked only when the stream opens and may expire while it is read.
+- **Ten minutes at most.** The node ends a stream by itself with an ordinary end. Open the next one with
+  the last cursor, which is still kept then: what was written in between comes in its first frame.
+- **Eight subscriptions for one caller, sixteen for the node**, both kinds together. One more is refused
+  with `LOG_FOLLOW_CALLER_LIMIT` (429) or `LOG_FOLLOW_NODE_LIMIT` (503).
+
+A node with an earlier DevKit refuses the operation as one its descriptor does not declare, and the
+one-shot read is what it has.
+
 The node's capabilities are read tolerantly to unknown KEYS and strictly to unknown VALUES. The node and
 the consumer are updated on different clocks, so an additive field must cost the reader that field and
 nothing more: strict parsing of an answer with a new field would reject the whole answer, and the panel
@@ -810,6 +854,32 @@ node says so with a CAUSE, not with emptiness: the plane's manifest carries `und
 undeclared service, and each names the profile field to be added. Without this an undeclared service looks
 exactly like a broken installation, and the reader goes off to reinstall instead of adding four
 lines.
+
+**A new node takes its readers and its release topic from one file.** Give every node of a fleet the same one,
+and its releases are read and heard from its first install:
+
+```bash
+devkit apps-install --node-id node-alpha --node-observation-declaration /absolute/observation.json
+```
+
+```json
+{
+  "schema": "node-observation-install/v1",
+  "observationService": {
+    "nodeConfigFile": "/etc/wire/node.json",
+    "callers": ["reader-one", "reader-two"]
+  },
+  "releaseLifecycle": {
+    "topic": "release.{nodeId}.lifecycle",
+    "transport": { "kind": "stitchwire-events/v1", "socketPath": "/run/wire/agent.sock" }
+  }
+}
+```
+
+The installer writes both halves into the profile, with the name of the node in place of `{nodeId}`, and an
+update without the file keeps them. A file without `{nodeId}` in the topic, without readers or with one half
+only is refused before anything is written. The Wire owner still grants the node the service name and the
+right to publish on its topic.
 
 **Node state read through a polled lane requires TWO measurements with an interval longer than the
 polling period.** The lane is refreshed once every 300 s, so the first frame right after installation is

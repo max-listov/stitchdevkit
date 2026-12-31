@@ -46,6 +46,8 @@ export function wireDeclarationFile(input: {
   endpointPath: string;
   maxInflight: number;
   limits: { requestBytes: number; responseBytes: number; timeoutMs: number };
+  /** What its streams may ask for, when the service has any that outlive or outgrow one answer. */
+  streamLimits?: { responseBytes: number; lifetimeMs: number } | undefined;
   callers: readonly WireServiceCaller[];
 }): ServiceDeclaration {
   const seen = new Set<string>();
@@ -71,6 +73,7 @@ export function wireDeclarationFile(input: {
         responseBytes: input.limits.responseBytes,
         timeoutMs: input.limits.timeoutMs,
       },
+      ...(input.streamLimits ? { streamLimits: input.streamLimits } : {}),
     },
     callers,
   });

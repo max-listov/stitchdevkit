@@ -3,11 +3,8 @@ import { closeSync, openSync, renameSync, rmSync, statSync, writeSync } from 'no
 import { createServer as createHttpServer } from 'node:http';
 import type { Socket } from 'node:net';
 import path from 'node:path';
-import {
-  createServiceIngress,
-  type ServiceDescriptor,
-  serviceCaller,
-} from '@stitchwire/client';
+import type { ServiceDescriptor } from '@stitchwire/client';
+import { createServiceIngress, serviceCaller } from '@stitchwire/client/server';
 import { mkdirExactMode } from '../../../../src/exact-mode-directory.ts';
 import { isMissing, orNullWhenAbsentSync } from '../../../../src/fs-presence.ts';
 import type { NodeObservationAuditRecord } from '../observation/audit.ts';

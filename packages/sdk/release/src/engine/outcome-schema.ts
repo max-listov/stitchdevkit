@@ -38,12 +38,12 @@ import {
 import { ReleasePlannedStagesSchema } from './planned-stages.ts';
 import { PrepareCacheEvidenceSchema } from './prepare-cache-evidence.ts';
 import { RecordedRecoveryReasonSchema } from './recovery-reason.ts';
+import { ReleaseCommandSchema } from './release-command-name.ts';
 import { RollbackEvidenceSchema } from './rollback-evidence.ts';
 import {
   BuildCacheEvidenceSchema,
   CommandWorkSummarySchema,
   GateCacheEvidenceSchema,
-  ReleaseCommandSchema,
   ReleaseGateEvidenceSchema,
   ReleaseStageSchema,
   ReleaseStageTimingSchema,

@@ -11,20 +11,15 @@ import {
 import { declaredDocumentBlocks } from './document-blocks-declared.ts';
 import { readPassportForCatalog } from './passport.ts';
 import { declaredLayout } from './passport-content.ts';
+import { passedOverFolders } from './repository-files.ts';
 import { resolveDocumentationRoots } from './repository-layout.ts';
 import { DEFAULT_DOCUMENTATION_ROOTS } from './repository-layout-schema.ts';
 
 /** Upper bound for a single Markdown file scanned for embedded data blocks (16 MiB). */
 const MAX_DOCUMENT_FILE_BYTES = 16 * 1024 * 1024;
 
-const IGNORED_DIRECTORIES = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  '.next',
-  'vendor',
-  '.devkit',
-]);
+/** Passed over by name, unless Git has files of the repository in it. */
+const IGNORED_DIRECTORIES = new Set(['dist', '.next', 'vendor', '.devkit']);
 
 /** Validation finding tied to a specific Markdown file path. */
 export interface DocumentBlockFileFinding extends DocumentBlockFinding {
@@ -49,6 +44,7 @@ function toPosixRelative(root: string, absolutePath: string): string {
 async function collectMarkdownFiles(
   directory: string,
   collected: string[],
+  passedOver: (folder: string) => boolean,
 ): Promise<void> {
   let entries: Dirent[];
   try {
@@ -63,8 +59,8 @@ async function collectMarkdownFiles(
     if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORIES.has(entry.name)) continue;
-      await collectMarkdownFiles(fullPath, collected);
+      if (passedOver(fullPath)) continue;
+      await collectMarkdownFiles(fullPath, collected, passedOver);
     } else if (entry.isFile() && entry.name.endsWith('.md')) {
       collected.push(fullPath);
     }
@@ -80,12 +76,13 @@ async function resolveDefaultMarkdownFiles(input: {
   const declaredDocs =
     input.documentationRoots ?? layout?.documentationRoots ?? DEFAULT_DOCUMENTATION_ROOTS;
   const resolved = await resolveDocumentationRoots(input.root, declaredDocs);
+  const passedOver = await passedOverFolders(input.root, IGNORED_DIRECTORIES);
   const files: string[] = [];
   for (const docRoot of resolved.roots) {
     const absolute = path.resolve(input.root, docRoot);
     const stat = await lstatOrNull(absolute);
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-    await collectMarkdownFiles(absolute, files);
+    await collectMarkdownFiles(absolute, files, passedOver);
   }
   return [...new Set(files)].sort();
 }
@@ -135,7 +132,11 @@ export async function inspectDocumentBlocks(input: {
             })),
           );
         } else {
-          await collectMarkdownFiles(resolved, files);
+          await collectMarkdownFiles(
+            resolved,
+            files,
+            await passedOverFolders(root, IGNORED_DIRECTORIES),
+          );
         }
       }
     }

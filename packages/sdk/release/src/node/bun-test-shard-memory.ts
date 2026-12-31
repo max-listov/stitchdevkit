@@ -8,7 +8,7 @@ import { isMissing } from '../../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   isProcessTreeMemorySupported,
-  processTreeResidentBytes,
+  processTreeMemoryBytes,
 } from '../system/process-tree-memory.ts';
 
 /*
@@ -120,7 +120,7 @@ export function sampleShardMemory(input: {
   }
   const read =
     input.readTrees ??
-    ((roots: ReadonlySet<number>) => processTreeResidentBytes(roots, { platform }));
+    ((roots: ReadonlySet<number>) => processTreeMemoryBytes(roots, { platform }));
   const peaks: number[] = Array.from({ length: input.shards }, () => 0);
   const tracked = new Map<number, number>();
   let written = 0;

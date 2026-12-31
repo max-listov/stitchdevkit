@@ -3,7 +3,7 @@ import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import type { NodeRouteLoggingOwnership } from '../src/contract/route-logging.ts';
-import type { ExtraLogDeclaration } from '../src/epochs/baseline-contract.ts';
+import type { ExtraLogDeclaration } from '../src/epochs/declaration-contract.ts';
 import { nodeOwnedRouteLogs, type OwnedRouteLog } from '../src/epochs/log-files.ts';
 import type { ResetHost } from '../src/epochs/reset-host.ts';
 import type { EpochSubject } from '../src/epochs/subject.ts';

@@ -3,6 +3,10 @@ import type { RuntimeResource } from '../../contract/runtime-owner.ts';
 import type { DeploymentReservationRegistry } from '../../deployment/reservation-contract.ts';
 import { readDeploymentReservations } from '../../deployment/reservation-registry.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
+import {
+  createLogSubscriptions,
+  type LogSubscriptions,
+} from '../../log-follow/subscriptions.ts';
 import { pinDevStand, unpinDevStand } from '../../node/dev-stands/policy-store.ts';
 import { probeLocalPort } from '../../node/local-port-ownership.ts';
 import { nodeRouteOwnership } from '../../node/route/plan.ts';
@@ -97,6 +101,8 @@ export async function createInstalledRuntimeOwner(input: {
   profile: HostAppsProfile;
   profileFile?: string;
   loadJobs?: () => Promise<NonNullable<HostAppsProfile['jobs']>>;
+  /** The places for followed logs this owner shares with the rest of its service. */
+  logSubscriptions?: LogSubscriptions;
   platform?: NodeJS.Platform;
   /**
    * Where this machine's boot identity comes from, for a test naming a platform
@@ -216,6 +222,7 @@ export async function createInstalledRuntimeOwner(input: {
       operations,
       observations,
       targetAdapters,
+      subscriptions: input.logSubscriptions ?? createLogSubscriptions(),
     }),
     open: async ({ operationId, runId, resource, endpoint, viewer }) => {
       const registry = await readDeploymentReservations(input.profile.stateRoot);

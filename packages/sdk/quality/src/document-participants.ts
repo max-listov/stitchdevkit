@@ -180,7 +180,7 @@ export async function withParticipantRow(
   const { end } = split;
   const header = lines.slice(1, end);
   const parsedHeader = JournalHeaderSchema.parse(Bun.YAML.parse(header.join('\n')));
-  const { last } = openJournal({
+  const { last, indent } = openJournal({
     header,
     fieldOrder,
     declared: Object.hasOwn(parsedHeader, 'participants'),
@@ -271,7 +271,7 @@ export async function withParticipantRow(
       collapsed: true,
     };
   }
-  const entry = participantEntry(identity, stamp);
+  const entry = participantEntry(identity, stamp, indent);
   const next = [
     lines[0],
     ...header.slice(0, last + 1),

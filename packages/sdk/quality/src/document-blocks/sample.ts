@@ -8,6 +8,7 @@ export interface DocumentBlockSample {
   readonly block: SampledBlock;
   /** The word after the fence. */
   readonly lang: string;
+  /** What the block says. Of `mockup`, whose text is not JSON, the text itself. */
   readonly data: unknown;
   /** Words only this block has. A view that draws it shows every one of them. */
   readonly words: readonly string[];
@@ -58,8 +59,9 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
         unit: 'kg',
         source: { from: 'the scales of the fish hall', at: '2026-01-10 10:00 +00:00' },
         absent: 'not weighed',
+        parts: ['First trip', 'Second trip'],
         rows: [
-          { name: 'Grey Petrel', value: 48, note: 'two trips' },
+          { name: 'Grey Petrel', values: [30, 18], note: 'two trips' },
           { name: 'Little Auk', value: 31 },
           { name: 'Old Puffin', value: null },
         ],
@@ -68,6 +70,8 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
         'Herring by boat',
         'weight of one morning',
         'the scales of the fish hall',
+        'First trip',
+        'Second trip',
         'Grey Petrel',
         'two trips',
         'Little Auk',
@@ -202,6 +206,22 @@ const SAMPLES: { readonly [Block in SampledBlock]: Omit<DocumentBlockSample, 'bl
       },
       words: ['Answers of the night watch', 'Seal variant', 'Otter variant'],
     },
+    mockup: {
+      lang: 'mockup',
+      data: `<style>
+  .quay { padding: 12px; border-radius: 10px; background: #16324a; color: #fff }
+  .quay b { display: block }
+</style>
+<div class="quay">
+  <b>Lighthouse keeper</b>
+  <button type="button">Ring the bell</button>
+  <details>
+    <summary>Lamps on duty</summary>
+    <p>Two of three</p>
+  </details>
+</div>`,
+      words: ['Lighthouse keeper', 'Ring the bell', 'Lamps on duty'],
+    },
     records: {
       lang: 'harbour-bookings',
       data: [
@@ -223,6 +243,7 @@ export const SAMPLED_BLOCKS: readonly SampledBlock[] = [
   'offers',
   'benchmark',
   'bench',
+  'mockup',
   'records',
 ];
 
@@ -233,7 +254,9 @@ export const DOCUMENT_BLOCK_SAMPLES: readonly DocumentBlockSample[] = SAMPLED_BL
 
 /** The text inside the fence of a sample. */
 export function sampleCode(sample: DocumentBlockSample): string {
-  return JSON.stringify(sample.data, null, 2);
+  return typeof sample.data === 'string'
+    ? sample.data
+    : JSON.stringify(sample.data, null, 2);
 }
 
 /** A Markdown document with one block of every kind, for a view to show. */

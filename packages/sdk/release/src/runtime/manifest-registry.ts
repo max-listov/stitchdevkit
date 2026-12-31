@@ -7,14 +7,14 @@ import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { GitShaSchema } from '../../../src/wire-primitives.ts';
 import {
+  type ActiveRuntimeManifestSet,
+  ReadableActiveRuntimeManifestSetSchema,
+} from '../contract/active-runtime-manifest.ts';
+import {
   ReleaseObservationIdentitySchema,
   resolveReleaseObservationIdentity,
 } from '../contract/observation.ts';
 import type { ReleaseProject } from '../contract/project.ts';
-import {
-  type ActiveRuntimeManifestSet,
-  ReadableActiveRuntimeManifestSetSchema,
-} from '../contract/runtime-manifest.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { pathExists } from '../engine/layout.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
@@ -24,7 +24,7 @@ export function activeRuntimeManifestSetPath(runtimeRoot: string): string {
   return path.join(runtimeRoot, 'state/runtime/manifests/active.json');
 }
 
-function runtimeManifestRegistryLockPath(runtimeRoot: string): string {
+export function runtimeManifestRegistryLockPath(runtimeRoot: string): string {
   return path.join(runtimeRoot, 'state/runtime/manifests/.registry.lock');
 }
 

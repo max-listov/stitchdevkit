@@ -6,6 +6,7 @@ import {
 } from './intent-evidence.ts';
 import { commitEpochMs, runGitText } from './work-items-git.ts';
 import {
+  type ClosedWorkItem,
   collectFromCompanionRoot,
   collectFromSameRepository,
   discoverCompanionRoots,
@@ -19,7 +20,34 @@ const MINUTE_MS = 60_000;
 export interface CollectedWorkItemsResult {
   status: 'collected' | 'unavailable';
   items: ReleaseWorkItemReference[];
+  /** The closed tasks the release has no room for, by their files. */
+  omitted: string[];
   reason?: 'no-previous-sha' | 'no-backlog-source';
+}
+
+const addressOf = (item: ReleaseWorkItemReference): string =>
+  `${item.repositoryId}:${item.locator ?? item.workItemId}`;
+
+/** Those another project asked for stay first, then those closed last; the rest is named. */
+function fitIntoRelease(closed: readonly ClosedWorkItem[]): {
+  kept: ReleaseWorkItemReference[];
+  omitted: string[];
+} {
+  const ranked = [...closed].sort(
+    (left, right) =>
+      Number(right.awaited) - Number(left.awaited) ||
+      right.completedMs - left.completedMs ||
+      addressOf(left.reference).localeCompare(addressOf(right.reference)),
+  );
+  return {
+    kept: ranked
+      .slice(0, MAX_COLLECTED_WORK_ITEMS)
+      .map(({ reference }) => reference)
+      .sort((left, right) => addressOf(left).localeCompare(addressOf(right))),
+    omitted: ranked
+      .slice(MAX_COLLECTED_WORK_ITEMS)
+      .map(({ reference }) => addressOf(reference)),
+  };
 }
 
 /**
@@ -36,7 +64,7 @@ export async function collectClosedWorkItems(input: {
   now?: Date;
 }): Promise<CollectedWorkItemsResult> {
   if (input.previousSha === null) {
-    return { status: 'unavailable', items: [], reason: 'no-previous-sha' };
+    return { status: 'unavailable', items: [], omitted: [], reason: 'no-previous-sha' };
   }
   const now = input.now ?? new Date();
   const capturedAt = now.toISOString();
@@ -48,16 +76,16 @@ export async function collectClosedWorkItems(input: {
     normalizeProjectId(sourceRepoId?.split('/').at(-1)) ??
     normalizeProjectId(path.basename(input.repositoryRoot));
   if (projectId === null) {
-    return { status: 'unavailable', items: [], reason: 'no-backlog-source' };
+    return { status: 'unavailable', items: [], omitted: [], reason: 'no-backlog-source' };
   }
   const docRoot = passport?.docs?.root ?? 'docs';
   const repositoryId = sourceRepoId ?? path.basename(input.repositoryRoot);
 
   let foundAnyBacklog = false;
-  const deduped = new Map<string, ReleaseWorkItemReference>();
-  const addItems = (items: readonly ReleaseWorkItemReference[]) => {
+  const deduped = new Map<string, ClosedWorkItem>();
+  const addItems = (items: readonly ClosedWorkItem[]) => {
     for (const item of items) {
-      const key = `${item.repositoryId}:${item.workItemId}`;
+      const key = `${item.reference.repositoryId}:${item.reference.workItemId}`;
       if (!deduped.has(key)) deduped.set(key, item);
     }
   };
@@ -111,16 +139,10 @@ export async function collectClosedWorkItems(input: {
   }
 
   if (!foundAnyBacklog) {
-    return { status: 'unavailable', items: [], reason: 'no-backlog-source' };
+    return { status: 'unavailable', items: [], omitted: [], reason: 'no-backlog-source' };
   }
-  const items = [...deduped.values()]
-    .sort((left, right) =>
-      `${left.repositoryId}:${left.locator ?? left.workItemId}`.localeCompare(
-        `${right.repositoryId}:${right.locator ?? right.workItemId}`,
-      ),
-    )
-    .slice(0, MAX_COLLECTED_WORK_ITEMS);
-  return { status: 'collected', items };
+  const { kept, omitted } = fitIntoRelease([...deduped.values()]);
+  return { status: 'collected', items: kept, omitted };
 }
 
 /**
@@ -135,10 +157,16 @@ export async function collectAutoReleaseIntent(input: {
   projectId?: string;
   companionRoots?: readonly string[];
   now?: Date;
+  /** Told once when closed tasks did not fit; without it the line goes to stderr. */
+  report?: (line: string) => void;
 }): Promise<ReleaseIntentDeclaration | undefined> {
   const now = input.now ?? new Date();
   const collected = await collectClosedWorkItems({ ...input, now });
   if (collected.status !== 'collected') return undefined;
+  if (collected.omitted.length > 0)
+    (input.report ?? console.error)(
+      `the release names ${collected.items.length} of ${collected.items.length + collected.omitted.length} closed tasks; not in it: ${collected.omitted.join(', ')}`,
+    );
   return sealReleaseIntentDeclaration({
     schemaVersion: 2,
     purpose: { status: 'not-provided' },

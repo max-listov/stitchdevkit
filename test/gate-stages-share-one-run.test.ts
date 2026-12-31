@@ -364,6 +364,8 @@ async function fixtureNode(base: string) {
   await writeNodeSettings(etc, {
     'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
     places: 4,
+    /* The load of the real machine is not the subject. */
+    'load-limit': 0,
     'queue-folder': admissionRoot,
     'run-slice': { slice: 'system.slice' },
   });

@@ -18,6 +18,7 @@ import {
 import { passportProjectOf } from '../product/passport-project.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { type RunTasks, runTaskList } from '../run/run-description.ts';
+import type { CommandRest } from './command-rest.ts';
 import type { NodeRunWait } from './run-line.ts';
 import { runPlaceEnvironment, withNodeRunPlace } from './run-place.ts';
 import { runNodeRunCommand } from './run-place-command.ts';
@@ -73,16 +74,6 @@ const RunStepPlanSchema = z
     }
   });
 type RunStepPlan = z.infer<typeof RunStepPlanSchema>;
-
-function hasParallelWave(plan: RunStepPlan): boolean {
-  const counts = new Map<number, number>();
-  for (const { wave } of normalizeWaveSteps(plan.steps)) {
-    const next = (counts.get(wave) ?? 0) + 1;
-    if (next > 1) return true;
-    counts.set(wave, next);
-  }
-  return false;
-}
 
 function mergeCommandEnvironment(
   base: CommandEnvironment,
@@ -205,6 +196,7 @@ export async function runStepPlanInNodePlace(input: {
   plan: RunStepPlan;
   label: string;
   kind: RunWorkKind;
+  heavy?: boolean;
   projectId?: string;
   task?: RunTasks;
   facts?: RunFacts;
@@ -220,6 +212,8 @@ export async function runStepPlanInNodePlace(input: {
   progressRoot?: string;
   onStart?: () => void;
   report: (line: string) => void;
+  /** The sleep of the command this process was started for, while it waits (`command-rest.ts`). */
+  rest?: CommandRest;
   deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
     execute?: typeof runNodeRunCommand;
   };
@@ -268,6 +262,7 @@ export async function runStepPlanInNodePlace(input: {
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     kind: input.kind,
+    ...(input.heavy ? { heavy: true } : {}),
     ...(input.task === undefined ? {} : { task: input.task }),
     ...(input.facts === undefined ? {} : { facts: input.facts }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
@@ -278,6 +273,7 @@ export async function runStepPlanInNodePlace(input: {
     steps: { names: input.plan.steps.map(({ name }) => name), fixed: true },
     argv: input.plan.steps.flatMap(({ argv }) => argv),
     report: input.report,
+    ...(input.rest ? { rest: input.rest } : {}),
     ...(input.deps ? { deps: input.deps } : {}),
     failed: isFailedExit,
     inside: (held) =>
@@ -313,7 +309,11 @@ export async function runStepPlanInNodePlace(input: {
       });
     },
     granted: (run) => {
-      if (hasParallelWave(input.plan) && run.wrapper.length > 0) {
+      /*
+       * One scope for the whole plan. Each step used to open it anew under the same name, and systemd refuses
+       * the name until it has forgotten the unit of the step before, some moments after that one ended.
+       */
+      if (input.plan.steps.length > 1 && run.wrapper.length > 0) {
         return withRunScratch(
           { prefix: 'devkit-step-plan', handleSignals: false },
           async (scratch) => {

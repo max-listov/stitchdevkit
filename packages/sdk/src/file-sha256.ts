@@ -28,6 +28,14 @@ export class FileDigestNonRegularError extends Error {
   }
 }
 
+/** Somebody wrote the file while it was read: it has no digest yet, and one a moment later. */
+export class FileChangedWhileHashingError extends Error {
+  constructor(filePath: string) {
+    super(`File changed while hashing: ${filePath}`);
+    this.name = 'FileChangedWhileHashingError';
+  }
+}
+
 export class FileDigestSizeMismatch extends Error {
   constructor(
     readonly observedBytes: number,
@@ -101,7 +109,7 @@ async function readFileDigestWithStats(
         const after = await namedSnapshot(filePath, handle, metadata);
         if (after === null) return null;
         if (fileChangedDuringRead(metadata, after, options))
-          throw new Error(`File changed while hashing: ${filePath}`);
+          throw new FileChangedWhileHashingError(filePath);
         options.signal?.throwIfAborted();
       }
       return { sha256: EMPTY_SHA256, metadata };
@@ -120,7 +128,7 @@ async function readFileDigestWithStats(
       const toRead = Math.min(buffer.length, metadata.size - offset);
       const { bytesRead } = await handle.read(buffer, 0, toRead, offset);
       options.signal?.throwIfAborted();
-      if (bytesRead === 0) throw new Error(`File changed while hashing: ${filePath}`);
+      if (bytesRead === 0) throw new FileChangedWhileHashingError(filePath);
       hash.update(buffer.subarray(0, bytesRead));
       offset += bytesRead;
     }
@@ -129,7 +137,7 @@ async function readFileDigestWithStats(
       : await handle.stat();
     if (after === null) return null;
     if (fileChangedDuringRead(metadata, after, options))
-      throw new Error(`File changed while hashing: ${filePath}`);
+      throw new FileChangedWhileHashingError(filePath);
     options.signal?.throwIfAborted();
     return { sha256: hash.digestHex(), metadata };
   } finally {

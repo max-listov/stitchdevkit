@@ -2,9 +2,9 @@
 title: Signed filesystem release origin
 description: Chooses an owner-controlled content-addressed filesystem origin as the GitHub-independent source of StitchDevKit release inputs.
 type: decision
-status: active
+status: accepted
 created: 2026-08-22
-updated: 2026-11-24 22:44 +08:00
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # Signed filesystem release origin

@@ -60,6 +60,8 @@ async function fixture() {
   await writeNodeSettings(directory, {
     'run-budget': { memoryMb: 256, cpuPercent: 100, scratchMb: 8 },
     places: 3,
+    /* The load of the real machine is not the subject, and a busy one holds back the second run. */
+    'load-limit': 0,
     'run-slice': { slice: 'system.slice' },
     'run-disk-reserve': 0,
     'install-cache': cache,

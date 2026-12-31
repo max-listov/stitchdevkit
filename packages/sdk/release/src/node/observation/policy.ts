@@ -1,3 +1,4 @@
+import { MAX_NODE_LOG_FOLLOWS } from '../../log-follow/policy.ts';
 import { RESIDENT_WIRE_SOCKET_DIR } from '../resident/socket-paths.ts';
 
 /**
@@ -45,8 +46,8 @@ export const NODE_OBSERVATION_MAX_RESPONSE_BYTES = 1_048_576;
 export const NODE_OBSERVATION_TIMEOUT_MS = 30_000;
 /** What the listener reads before it hands the bytes to the door: a transport bound, not the envelope's. */
 export const NODE_OBSERVATION_MAX_INGRESS_BYTES = 524_288;
-/** Eight bounded subscriptions leave eight slots for independent unary reads. */
-export const NODE_OBSERVATION_MAX_INFLIGHT = 16;
+/** Eight worktree subscriptions and every log subscription leave eight slots for independent unary reads. */
+export const NODE_OBSERVATION_MAX_INFLIGHT = 16 + MAX_NODE_LOG_FOLLOWS;
 export const MAX_NODE_WORKTREE_OBSERVATIONS = 8;
 export const NODE_OBSERVATION_SOCKET = `${RESIDENT_WIRE_SOCKET_DIR}/node-observation.sock`;
 export const NODE_OBSERVATION_SOCKET_ENV = 'DEVKIT_NODE_OBSERVATION_SOCKET';

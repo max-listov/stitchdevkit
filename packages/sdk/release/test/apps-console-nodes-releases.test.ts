@@ -753,6 +753,60 @@ describe('apps console multi-node overlay, domains, and releases analytics', () 
     expect(frames.some((f) => f.includes('bg.example.invalid'))).toBe(true);
   });
 
+  test('reads its own releases when it is told that they changed, and stops listening with the console', async () => {
+    const model = createAppsConsoleModel(160, 28);
+    model.nodes.set('local', {
+      alias: 'local',
+      nodeId: 'node-dev',
+      isLocal: true,
+      status: 'ok',
+      releaseEntries: [],
+    });
+    const own: AppsReleaseEntry = {
+      id: '10000000-0000-4000-8000-000000000001',
+      projectId: 'shop',
+      environment: 'production',
+      nodeId: 'node-dev',
+      version: '1.0.0',
+      previousVersion: null,
+      sha: null,
+      status: 'verified',
+      stage: null,
+      startedAt: '2026-10-10T10:00:00.000Z',
+      finishedAt: '2026-10-10T10:01:00.000Z',
+      durationMs: 60_000,
+      stages: [],
+      actorLabel: null,
+    };
+    let reads = 0;
+    let isListening = true;
+    let changed: () => void = () => {};
+    const background = createAppsBackgroundController({
+      model,
+      deps: {
+        readLocalReleases: async () => {
+          reads += 1;
+          return reads === 1 ? [] : [own];
+        },
+        watchLocalReleases: async (told) => {
+          changed = told;
+          return () => {
+            isListening = false;
+          };
+        },
+      },
+      isDone: () => false,
+      onChange: () => {},
+    });
+    background.start();
+    await until(() => reads === 1);
+    changed();
+    await until(() => model.releases.length === 1);
+    expect(reads).toBe(2);
+    background.stop();
+    expect(isListening).toBe(false);
+  });
+
   test('clears failed units on stop, surfaces group incidents, moves inspector toggle to i, and confirms ownership-verified delete (d/Delete)', async () => {
     const failedBackend = makeRow({
       projectId: 'proj-school',

@@ -9,6 +9,8 @@ interface HeldPlace {
 interface Awaited {
   readonly usualMs: number | null;
   readonly short: boolean;
+  /** It takes the place of its resource, and none of those that are counted here. */
+  readonly resourcePlace?: boolean;
 }
 
 /**
@@ -55,7 +57,8 @@ export function estimateRunWaits(node: {
     ],
     node.shortPlaces,
   );
-  return node.waiters.map(({ usualMs, short }) => {
+  return node.waiters.map(({ usualMs, short, resourcePlace }) => {
+    if (resourcePlace) return null;
     const places =
       short && Math.min(...beside) < Math.min(...ordinary) ? beside : ordinary;
     const start = Math.min(...places);

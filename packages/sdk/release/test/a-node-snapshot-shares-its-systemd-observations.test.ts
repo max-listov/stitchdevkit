@@ -423,7 +423,7 @@ test('event input watcher wakes on release-memory-pauses commits and ignores pau
     onChange: (file) => changes.add(file),
   });
   try {
-    watcher.followQueue(queueRoot);
+    await watcher.follow({ queue: queueRoot, journals: [] });
     await writeFile(path.join(pausesDir, '.pause.lock'), 'lock');
     await writeFile(path.join(pausesDir, 'pause-1.json'), '{}');
     await writeFile(path.join(pausesDir, 'history.jsonl'), '{}\n');

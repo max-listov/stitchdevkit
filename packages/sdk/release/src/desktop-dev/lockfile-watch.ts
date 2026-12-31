@@ -1,5 +1,9 @@
-import { fileSha256OrNull } from '../../../src/file-sha256.ts';
+import {
+  FileChangedWhileHashingError,
+  fileSha256OrNull,
+} from '../../../src/file-sha256.ts';
 import { statOrNull } from '../../../src/fs-presence.ts';
+import { createPathWatch } from '../../../src/path-watch.ts';
 
 /**
  * Tracks content digests of lockfiles using `size:mtimeMs` as a fast stat stamp and SHA-256
@@ -12,10 +16,10 @@ export interface LockfileState {
 }
 
 export interface LockfileWatchOptions {
-  readonly intervalMs?: number;
   readonly settleMs?: number;
-  readonly now?: () => number;
   readonly onError?: (error: unknown) => void;
+  /** How a file is compared with what was read before; a test puts a writer in its way. */
+  readonly compare?: typeof checkLockfileChanged;
 }
 
 export interface LockfileWatcher {
@@ -28,8 +32,9 @@ async function readStamp(file: string): Promise<string | null> {
 }
 
 export async function readLockfileState(file: string): Promise<LockfileState> {
-  const [stamp, digest] = await Promise.all([readStamp(file), fileSha256OrNull(file)]);
-  return { file, stamp, digest };
+  /* The stamp first: the other way round a write between the two would hide behind its own stamp. */
+  const stamp = await readStamp(file);
+  return { file, stamp, digest: await fileSha256OrNull(file) };
 }
 
 /** Re-stat and hash only when `size:mtimeMs` changed; reports whether content actually differs. */
@@ -46,51 +51,76 @@ export async function checkLockfileChanged(
 }
 
 /**
- * Poll `files` every `intervalMs` and invoke `onChange` once after content changes settle for
- * `settleMs` (default 2 000 ms) so an in-progress install does not trigger a premature restart.
+ * Invoke `onChange` once after the content of one of `files` changed and nothing was written to them for
+ * `settleMs` (default 2 000 ms), so an install in progress does not trigger a premature restart. Whoever writes a
+ * file wakes the watch; between writes it does nothing.
  */
 export async function watchLockfiles(
   files: readonly string[],
   onChange: (file: string) => void,
   options: LockfileWatchOptions = {},
 ): Promise<LockfileWatcher> {
-  const now = options.now ?? (() => performance.now());
   const settleMs = options.settleMs ?? 2_000;
-  const intervalMs = options.intervalMs ?? 1_000;
-  let states = await Promise.all(files.map(readLockfileState));
-  let pending: { readonly file: string; readonly since: number } | null = null;
-  let checking = false;
+  const compare = options.compare ?? checkLockfileChanged;
+  let changed: string | null = null;
   let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let checking = Promise.resolve();
+  let states: LockfileState[] = [];
 
-  const timer = setInterval(() => {
-    if (checking || stopped) return;
-    checking = true;
-    void (async () => {
-      try {
-        const next = await Promise.all(states.map(checkLockfileChanged));
-        if (stopped) return;
-        states = next.map((entry) => entry.state);
-        const moved = next.find((entry) => entry.changed);
-        const at = now();
-        if (moved) pending = { file: moved.state.file, since: at };
-        if (pending && !moved && at - pending.since >= settleMs) {
-          stopped = true;
-          clearInterval(timer);
-          onChange(pending.file);
-        }
-      } catch (error) {
-        options.onError?.(error);
-      } finally {
-        checking = false;
-      }
-    })();
-  }, intervalMs);
-  timer.unref();
-
-  return {
-    stop() {
-      stopped = true;
-      clearInterval(timer);
-    },
+  const stop = (): void => {
+    stopped = true;
+    clearTimeout(timer);
+    watch.close();
   };
+  const settled = async (): Promise<void> => {
+    await check();
+    if (stopped || changed === null || timer !== undefined) return;
+    const file = changed;
+    stop();
+    onChange(file);
+  };
+  /** A file somebody is writing has no content yet. Its last event may be behind us, so it is asked again. */
+  const compared = async (state: LockfileState) => {
+    try {
+      return { ...(await compare(state)), beingWritten: false };
+    } catch (error) {
+      if (!(error instanceof FileChangedWhileHashingError)) throw error;
+      return { state, changed: false, beingWritten: true };
+    }
+  };
+  /** Every content that is new begins the wait anew. */
+  const check = async (): Promise<void> => {
+    const next = await Promise.all(states.map(compared));
+    if (stopped) return;
+    states = next.map((entry) => entry.state);
+    const moved = next.find((entry) => entry.changed);
+    if (moved === undefined && !next.some((entry) => entry.beingWritten)) return;
+    changed = moved?.state.file ?? changed;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      queue(settled);
+    }, settleMs);
+    timer.unref();
+  };
+  const queue = (step: () => Promise<void>): void => {
+    checking = checking
+      .then(() => (stopped ? undefined : step()))
+      .catch((error: unknown) => options.onError?.(error));
+  };
+  const watch = createPathWatch(() => queue(check));
+  void watch.failed.then((error) => options.onError?.(error));
+  await watch.update(files.map((file) => ({ path: file })));
+  states = await Promise.all(
+    files.map((file) =>
+      readLockfileState(file).catch((error: unknown) => {
+        if (!(error instanceof FileChangedWhileHashingError)) throw error;
+        /* Written while the watch began: what the caller started with is not known, so it counts as changed. */
+        return { file, stamp: null, digest: null };
+      }),
+    ),
+  );
+  if (states.some((state) => state.stamp === null)) queue(check);
+  return { stop };
 }

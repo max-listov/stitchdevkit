@@ -35,6 +35,9 @@ export const hasAged = (waiter: Pick<Standing, 'waitingSince'>, now: Date): bool
  * 3. the others: the higher priority, then the one that has aged, then the one that is usually
  *    shorter, then the earlier.
  *
+ * A run that takes the place of its resource (`resource-place.ts`) asks for none of these. It stands
+ * after the named ones and before the rest, and nobody waits behind it.
+ *
  * Runs of an earlier DevKit wait in the same line and order it by the priority and the arrival alone.
  * The place still never stands free between the two orders: the first here is either a run of this
  * version, which takes it, or one of an earlier version that is first in its own order too. That is
@@ -56,7 +59,10 @@ export function orderRunWaiters<Waiter extends Standing>(
       left.waitId.localeCompare(right.waitId),
   );
   const named = inOrder.filter(({ priority }) => priority >= RAISED_RUN_PRIORITY);
-  const others = inOrder.slice(named.length);
+  const unnamed = inOrder.slice(named.length);
+  const isBeside = ({ waitId }: Waiter) => expected.get(waitId)?.resourcePlace === true;
+  const beside = unnamed.filter(isBeside);
+  const others = unnamed.filter((waiter) => !isBeside(waiter));
   const isShort = ({ waitId }: Waiter) => expected.get(waitId)?.short === true;
   const short = others.filter(isShort);
   const long = others.filter((waiter) => !isShort(waiter));
@@ -65,8 +71,8 @@ export function orderRunWaiters<Waiter extends Standing>(
     next !== undefined &&
     (expected.get(next.waitId)?.passed ?? 0) >= SHORT_RUNS_BEFORE_LONG;
   return itsTurn
-    ? [...named, next, ...short, ...long.slice(1)]
-    : [...named, ...short, ...long];
+    ? [...named, ...beside, next, ...short, ...long.slice(1)]
+    : [...named, ...beside, ...short, ...long];
 }
 
 /** The long run a short one passes when it takes an ordinary place, or `null`. */
@@ -76,7 +82,9 @@ export function passedByShort<Waiter extends Standing>(
 ): { waitId: string; expected: RunExpected } | null {
   const next = line.find(
     ({ waitId, priority }) =>
-      priority < RAISED_RUN_PRIORITY && expected.get(waitId)?.short !== true,
+      priority < RAISED_RUN_PRIORITY &&
+      expected.get(waitId)?.short !== true &&
+      expected.get(waitId)?.resourcePlace !== true,
   );
   const known = next && expected.get(next.waitId);
   return next && known ? { waitId: next.waitId, expected: known } : null;

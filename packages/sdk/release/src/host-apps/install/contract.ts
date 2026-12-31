@@ -3,6 +3,7 @@ import type { publishInstalledConsumerUpdateController } from '../../consumer-up
 import type { ConsumerUpdateIssuerProfile } from '../../consumer-update/issuer-contract.ts';
 import type { StageCapture, StageRun } from '../../engine/command.ts';
 import type { NodeObservationServiceDeclaration } from '../../node/observation/declaration.ts';
+import type { NodeObservationInstall } from '../../node/observation/install-declaration.ts';
 import type { NodePlaneManifest } from '../../node/read/plane-manifest-schema.ts';
 import type {
   NodeUpdateAuthority,
@@ -63,6 +64,8 @@ export type HostAppsInstallInput = {
    * exactly like a platform that does not support the service.
    */
   observationService?: NodeObservationServiceDeclaration;
+  /** The readers and the release topic of the node, from the one file a fleet installs its nodes with. */
+  observation?: NodeObservationInstall;
   /**
    * Bind this machine to a signed origin as part of installing the surface.
    *

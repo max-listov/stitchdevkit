@@ -4,9 +4,12 @@ import path from 'node:path';
 import { recordQualityWitness } from '../../src/accountability/gate-witness.ts';
 import { devkitVersion } from '../../src/devkit-version.ts';
 import { openRunProgress } from '../../src/run-progress.ts';
+import { runBiome } from './biome-check.ts';
 import { checkArgumentRefusal } from './check-arguments.ts';
+import { CheckMemory } from './check-memory.ts';
 import { runBacklog } from './cli-backlog.ts';
-import { policyStanding, runBiome, UNDECLARED_POLICY } from './cli-check-policy.ts';
+import { DOCUMENT_STEPS } from './cli-check-documents.ts';
+import { policyStanding, UNDECLARED_POLICY } from './cli-check-policy.ts';
 import {
   checkChangelogFiles,
   checkDeclaredSource,
@@ -27,16 +30,17 @@ import { runImports } from './cli-imports.ts';
 import { prepareOwnerLeaksCheck } from './cli-owner-leaks.ts';
 import { runPolicy } from './cli-policy.ts';
 import { sayProseScripts } from './cli-prose-scripts.ts';
+import { remembering } from './cli-remembering.ts';
 import { runWorkspaceVersions } from './cli-workspace-versions.ts';
 import {
   formatDocumentMediaFinding,
   inspectDocumentMedia,
 } from './document-media-files.ts';
 import {
-  describeLiveNumbers,
-  formatLiveNumberFinding,
-  inspectLiveNumbers,
-} from './live-numbers-check.ts';
+  describeEarlierDocuments,
+  formatDocumentStatusFinding,
+  inspectDocumentStatuses,
+} from './document-status.ts';
 import { readPassport } from './passport.ts';
 import { formatPairedReposReminder } from './passport-content.ts';
 import { declaredRepositoryRole } from './passport-members.ts';
@@ -91,6 +95,7 @@ async function witnessGateRun(context: CliContext): Promise<number> {
   return 0;
 }
 
+/** The numbers of the documents: each is one DevKit gave, and stands in one file. */
 /**
  * `check`: everything this suite judges about a tree, in one command, on the spot.
  *
@@ -119,6 +124,14 @@ export const runCheck: CliCommand = async (context) => {
     );
   }
   const { roots } = scan;
+  const memory =
+    context.environment === undefined || context.options.has('--fresh')
+      ? null
+      : await CheckMemory.open({
+          root: context.cwd,
+          repository: declared.identity.repositoryId,
+          environment: context.environment,
+        });
   const steps: Step[] = [];
   const skipped: string[] = [];
   let standing: ReturnType<typeof policyStanding>;
@@ -143,7 +156,7 @@ export const runCheck: CliCommand = async (context) => {
       },
     });
   if (standing.status === 'declared' || existsSync(path.join(context.cwd, 'biome.json')))
-    steps.push({ name: 'biome', run: runBiome });
+    steps.push({ name: 'biome', run: (inner) => runBiome(inner, memory) });
   else skipped.push('biome — there is no biome.json');
   steps.push({
     name: 'declared source',
@@ -152,17 +165,23 @@ export const runCheck: CliCommand = async (context) => {
 
   steps.push({
     name: 'semantic scan',
-    run: checkSemantics,
+    run: (inner) => checkSemantics(inner, memory),
   });
 
   steps.push({
     name: 'typescript coverage',
-    run: (inner) => checkTypeScriptCoverage(inner, roots),
+    run: (inner) =>
+      remembering(inner, memory, 'typescript-coverage', (asked) =>
+        checkTypeScriptCoverage(asked, roots),
+      ),
   });
 
   steps.push({
     name: 'import boundary',
-    run: (inner) => asStep(runImports, inner, { paths: [...roots] }),
+    run: (inner) =>
+      remembering(inner, memory, 'import-boundary', (asked) =>
+        asStep(runImports, asked, { paths: [...roots] }),
+      ),
   });
   const policyDeclaration = policyFromDeclaration(declared);
   const effectivePolicy = declaredRepositoryPolicy(declared);
@@ -247,19 +266,16 @@ export const runCheck: CliCommand = async (context) => {
     },
   });
   steps.push({
-    name: 'live numbers',
+    name: 'document status',
     run: async (inner) => {
       try {
-        const report = await inspectLiveNumbers({
-          root: inner.cwd,
-          environment: inner.environment ?? null,
-        });
+        const report = await inspectDocumentStatuses({ root: inner.cwd });
         for (const finding of report.findings)
-          inner.err(formatLiveNumberFinding(finding));
+          inner.err(formatDocumentStatusFinding(finding));
         if (report.findings.length > 0) return 1;
-        const said = describeLiveNumbers(report);
+        const earlier = describeEarlierDocuments(report);
         inner.out(
-          `${report.notChecked === null ? '✅' : '⚠️'} ${said ?? 'live numbers: the documents have none'}`,
+          `✅ document status: ${report.documents.length} document(s) say how they stand${earlier === null ? '' : `; ${earlier}`}`,
         );
         return 0;
       } catch (error) {
@@ -268,6 +284,7 @@ export const runCheck: CliCommand = async (context) => {
       }
     },
   });
+  steps.push(...DOCUMENT_STEPS);
   if (declared.rules?.documentBlocks?.views === undefined)
     skipped.push('document views — rules.documentBlocks.views is not declared');
   else

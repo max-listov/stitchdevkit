@@ -55,7 +55,6 @@ describe('owner.ts and app-process.ts', () => {
 
     const owner = await startDesktopDevOwner(stack, {
       installSignalHandlers: false,
-      lockfileIntervalMs: 30,
       lockfileSettleMs: 60,
       drainTimeoutMs: 10_000,
       gateProbes: {
@@ -109,7 +108,6 @@ describe('owner.ts and app-process.ts', () => {
     let activeChecks = 0;
     const ownerAbort = await startDesktopDevOwner(stackAbort, {
       installSignalHandlers: false,
-      lockfileIntervalMs: 25,
       lockfileSettleMs: 50,
       restartWaitMs: 60_000,
       drainTimeoutMs: 10_000,
@@ -139,7 +137,6 @@ describe('owner.ts and app-process.ts', () => {
     let busy = true;
     const ownerRetry = await startDesktopDevOwner(stackRetry, {
       installSignalHandlers: false,
-      lockfileIntervalMs: 25,
       lockfileSettleMs: 50,
       restartWaitMs: 0,
       drainTimeoutMs: 10_000,
@@ -222,7 +219,6 @@ describe('owner.ts and app-process.ts', () => {
     });
     const enoentOwner = await startDesktopDevOwner(enoentStack, {
       installSignalHandlers: false,
-      lockfileIntervalMs: 50,
       lockfileSettleMs: 50,
     });
     expect(await enoentOwner.done).toBe(1);
@@ -246,7 +242,6 @@ describe('owner.ts and app-process.ts', () => {
     const liftedHolders: number[] = [];
     const raceOwner = await startDesktopDevOwner(raceStack, {
       installSignalHandlers: false,
-      lockfileIntervalMs: 25,
       lockfileSettleMs: 50,
       restartWaitMs: 10_000,
       drainTimeoutMs: 10_000,

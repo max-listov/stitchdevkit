@@ -12,10 +12,12 @@ import {
 } from '../../../src/wire-primitives.ts';
 import {
   type ActiveRuntimeManifestSet,
-  type ProductionRuntimeManifest,
-  ProductionRuntimeManifestSchema,
   ReadableActiveRuntimeManifestSetSchema,
   RuntimeManifestLifecycleTransitionSchema,
+} from '../contract/active-runtime-manifest.ts';
+import {
+  type ProductionRuntimeManifest,
+  ProductionRuntimeManifestSchema,
 } from '../contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../engine/owned-release-paths.ts';
 import { ObservationActivationSetIdentitySchema } from '../process/observation-process-activation.ts';

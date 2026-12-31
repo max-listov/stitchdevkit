@@ -23,13 +23,10 @@ import {
 } from '../src/node/bun-test-shard-memory.ts';
 import { runShardedBunTest } from '../src/node/bun-test-shards.ts';
 import { resolveBunTestTimingsCachePath } from '../src/node/bun-test-timings.ts';
-import {
-  formatShardReentryArgs,
-  parseRunArguments,
-  RUN_USAGE,
-} from '../src/node/run-place-args.ts';
+import { parseRunArguments, RUN_USAGE } from '../src/node/run-place-args.ts';
+import { formatShardReentryArgs } from '../src/node/run-shard-args.ts';
 import { procStatProcessGroup, procStatusResidentBytes } from '../src/system/proc-fs.ts';
-import { processTreeResidentBytes } from '../src/system/process-tree-memory.ts';
+import { processTreeMemoryBytes } from '../src/system/process-tree-memory.ts';
 
 const tempRoot = temporaryRoots();
 
@@ -248,16 +245,16 @@ describe('shard memory is measured while the shards run', () => {
         ) ?? 0;
       await until(
         async () =>
-          ((await processTreeResidentBytes(new Set([shell.pid]))).get(shell.pid) ?? 0) >
+          ((await processTreeMemoryBytes(new Set([shell.pid]))).get(shell.pid) ?? 0) >
           (await own()),
       );
       const tree =
-        (await processTreeResidentBytes(new Set([shell.pid]))).get(shell.pid) ?? 0;
+        (await processTreeMemoryBytes(new Set([shell.pid]))).get(shell.pid) ?? 0;
       expect(tree).toBeGreaterThan(await own());
       /* Control: the shell's own process group does not hold the child that left it. */
       const stat = (await readTextOrNull(`/proc/${shell.pid}/stat`)) ?? '';
       expect(Number(procStatProcessGroup(stat))).not.toBe(shell.pid);
-      expect((await processTreeResidentBytes(new Set([-7]))).size).toBe(0);
+      expect((await processTreeMemoryBytes(new Set([-7]))).size).toBe(0);
     } finally {
       if (Number.isInteger(child) && child > 0) {
         // tolerates: the child already gone, which is what this stop wants.

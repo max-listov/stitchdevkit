@@ -5,6 +5,7 @@ import {
 import { startSystemdUnit } from '../../adapters/systemd-unit-start.ts';
 import type { RuntimeTarget } from '../../contract/runtime-owner.ts';
 import { parseProperties, scalarProperty } from '../../foreign-text/systemctl.ts';
+import { journalLogSource } from '../../log-follow/source.ts';
 import { hostOutputText, RUNTIME_HOST_OUTPUT_MAX_BYTES } from '../logs/host-output.ts';
 import { readSystemdJournalLog } from '../logs/journal-logs.ts';
 import { readTargetFileLog } from '../logs/target-logs.ts';
@@ -411,6 +412,7 @@ export function createSystemdRuntimeAdapter(input: {
       });
     }
     if (outputTarget.kind === 'file') {
+      request.onSource?.({ files: [outputTarget.path], commands: [] });
       return readTargetFileLog({
         file: outputTarget.path,
         stream: 'combined',
@@ -424,15 +426,15 @@ export function createSystemdRuntimeAdapter(input: {
       });
     }
     const logNamespace = scalarProperty(properties, 'LogNamespace')?.trim();
+    const journal = {
+      ...(input.journalctl ? { journalctl: input.journalctl } : {}),
+      domainArgs: args(request.target, []),
+      unit: request.target.unit,
+      ...(logNamespace ? { namespace: logNamespace } : {}),
+    };
+    request.onSource?.(journalLogSource(journal));
     return readSystemdJournalLog({
-      query: {
-        command: input.command,
-        ...(input.journalctl ? { journalctl: input.journalctl } : {}),
-        domainArgs: args(request.target, []),
-        unit: request.target.unit,
-        ...(logNamespace ? { namespace: logNamespace } : {}),
-        signal: request.signal,
-      },
+      query: { command: input.command, ...journal, signal: request.signal },
       ...(request.after === undefined ? {} : { after: request.after }),
       maxBytes: request.maxBytes,
       maxLines: request.maxLines,

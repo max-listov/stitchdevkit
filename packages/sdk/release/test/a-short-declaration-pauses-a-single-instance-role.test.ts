@@ -10,9 +10,9 @@ import {
   telegramBot,
 } from '../src/app/define-app.ts';
 import { expandApp } from '../src/app/expand-app.ts';
+import { TRAFFIC_SWITCH_DEFAULT_PAUSE_MS } from '../src/contract/single-instance.ts';
 import { ReleaseSummaryPolicySchema } from '../src/release/changelog-summary.ts';
 import { buildReleaseExplain } from '../src/release/project-explain.ts';
-import { TRAFFIC_SWITCH_DEFAULT_PAUSE_MS } from '../src/traffic-switch/contract.ts';
 
 const tempRoot = temporaryRoots();
 

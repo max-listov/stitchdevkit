@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { serviceDescriptorFromContract } from '@stitchwire/client';
-import { nodeObservationContract } from './contract.ts';
+import { LOG_FOLLOW_MAX_STREAM_BYTES } from '../../log-follow/policy.ts';
+import { HOST_APPS_LOG_FOLLOW, nodeObservationContract } from './contract.ts';
 import {
   NODE_OBSERVATION_MAX_INFLIGHT,
   NODE_OBSERVATION_MAX_RESPONSE_BYTES,
@@ -60,6 +61,7 @@ export const NODE_OBSERVATION_DESCRIPTOR = serviceDescriptorFromContract(
       ),
       'worktree-observe':
         nodeObservationContract.endpoints['worktree-observe'].stream.maxFrameBytes,
+      [HOST_APPS_LOG_FOLLOW]: LOG_FOLLOW_MAX_STREAM_BYTES,
     },
   },
 );

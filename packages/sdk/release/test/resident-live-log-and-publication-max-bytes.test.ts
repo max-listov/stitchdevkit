@@ -20,7 +20,10 @@ import {
   createNodeReadOnlyClient,
   nodeReadRequest,
 } from '../src/node/read/read-only-client.ts';
-import { createNodeReleaseLiveLogReader } from '../src/node/release/live-log-read.ts';
+import {
+  createNodeReleaseLiveLogReader,
+  readLiveLogTakingIn,
+} from '../src/node/release/live-log-read.ts';
 import { callResidentNodeRead } from '../src/node/resident/node-read-client.ts';
 import { installedNodeReadHandlers } from '../src/node/resident/node-read-handlers.ts';
 import { startResidentNodeReadService } from '../src/node/resident/node-read-service.ts';
@@ -203,6 +206,38 @@ async function createResidentFixture() {
 }
 
 describe('unary node-release-live-log-read on RESIDENT_SOCKET', () => {
+  test('a known reference takes nothing in, and an unknown one takes the sources in once', async () => {
+    const answer = (reason: string, status: string) =>
+      NodeReleaseLiveLogReadResultSchema.parse({
+        schema: 'node-release-log-follow/v1',
+        status,
+        reference: `rlf1_${'a'.repeat(43)}`,
+        reason,
+      });
+    const known = answer('source-unavailable', 'unavailable');
+    const mismatched = answer('cursor-mismatch', 'denied');
+    const unknown = answer('unknown-reference', 'denied');
+    for (const [answers, calls, result] of [
+      [[known], ['read'], known],
+      [[mismatched], ['read'], mismatched],
+      [[unknown, known], ['read', 'take in', 'read'], known],
+      [[unknown, unknown], ['read', 'take in', 'read'], unknown],
+    ] as const) {
+      const made: string[] = [];
+      const left = [...answers];
+      const read = await readLiveLogTakingIn({
+        request: null,
+        read: async () => {
+          made.push('read');
+          return left.shift() ?? unknown;
+        },
+        takeIn: async () => made.push('take in'),
+      });
+      expect(read).toEqual(result);
+      expect(made).toEqual([...calls]);
+    }
+  });
+
   test('installedNodeReadHandlers serves node-release-live-log-read with lazy reconcile and nodeId over Unix socket and read-only client', async () => {
     const fixture = await createResidentFixture();
     const controller = new AbortController();
@@ -243,7 +278,8 @@ describe('unary node-release-live-log-read on RESIDENT_SOCKET', () => {
       expect(indexAfterFirst.records).toHaveLength(1);
 
       // 2. Append a second lifecycle event to owner journal AND a second log line to attempt 1.
-      // Reading attempt 1 (ALREADY KNOWN reference) must NOT trigger reconcile!
+      // The service also takes the sources in by itself, so the index says nothing of what a read did:
+      // that a known reference takes nothing in is judged below, by the calls.
       const attempt2 = makeAttempt('running');
       const second = await recordAttemptInRuntime(
         fixture.runtimeRoot,
@@ -284,10 +320,6 @@ describe('unary node-release-live-log-read on RESIDENT_SOCKET', () => {
       expect(parsedSecond.entries.map((entry) => entry.text)).toEqual([
         'second-line-on-first',
       ]);
-
-      // Because attempt 1 was known, lazy reconcile MUST NOT have ingested attempt 2 yet!
-      const indexAfterKnownRead = JSON.parse(await readFile(indexPath, 'utf8'));
-      expect(indexAfterKnownRead.records).toHaveLength(1);
 
       // 3. Reading the UNKNOWN attempt 2 reference DOES trigger lazy reconcile once and resolves it!
       const thirdReply = await callResidentNodeRead(
@@ -353,7 +385,7 @@ describe('unary node-release-live-log-read on RESIDENT_SOCKET', () => {
     }
   });
 
-  test('returns truncated (never infinite waiting) when a single JSONL line exceeds maxBytes and respects AbortSignal', async () => {
+  test('a line longer than maxBytes is a page of its own, and AbortSignal is respected', async () => {
     const fixture = await createResidentFixture();
     const exporter = createNodeReleaseObservationExporter({
       catalogFile: fixture.catalogFile,
@@ -370,39 +402,42 @@ describe('unary node-release-live-log-read on RESIDENT_SOCKET', () => {
       stateRoot: fixture.observationStateRoot,
       nodeId: 'node-live-test',
     });
-    const truncated = await reader({
+    const alone = await reader({ reference: fixture.first.reference, maxBytes: 512 });
+    expect(alone.status).toBe('live');
+    if (alone.status !== 'live') throw new Error('Expected live status');
+    expect(alone.entries.map(({ text }) => text)).toEqual([longMessage]);
+    expect(alone.returnedBytes).toBeGreaterThan(512);
+
+    // Case B: the longest lines a writer makes, read by pages of the default size and of 512 bytes
+    const longest = 'y'.repeat(65_300);
+    const lines = [longMessage, longest, 'short', longest, 'last'];
+    await writeFile(fixture.first.logPath, lines.map(stageLogLine).join(''), 'utf8');
+    for (const maxBytes of [undefined, 512]) {
+      const told: string[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < 10; page += 1) {
+        const read = await reader({
+          reference: fixture.first.reference,
+          after,
+          maxBytes,
+        });
+        if (!('entries' in read)) throw new Error(`the log answered ${read.status}`);
+        told.push(...read.entries.map(({ text }) => text));
+        after = read.nextCursor;
+        if (read.status !== 'truncated') break;
+      }
+      expect(told).toEqual(lines);
+    }
+
+    // Case C: a line no writer makes is a damaged log, not one that has more
+    await writeFile(fixture.first.logPath, 'z'.repeat(200_000), 'utf8');
+    const damaged = await reader({
       reference: fixture.first.reference,
       maxBytes: 512,
     });
-    expect(truncated.status).toBe('truncated');
-    if (truncated.status !== 'truncated') throw new Error('Expected truncated status');
-    expect(truncated.entries).toEqual([]);
-    expect(truncated.returnedBytes).toBe(0);
-    expect(truncated.releaseState).toBe('running');
-    expect(truncated.nextCursor).not.toBeNull();
+    expect(damaged.status).toBe('unavailable');
 
-    // Retrying with a larger maxBytes at nextCursor recovers the exact line cleanly
-    const recovered = await reader({
-      reference: fixture.first.reference,
-      after: truncated.nextCursor,
-      maxBytes: 4_096,
-    });
-    expect(recovered.status).toBe('live');
-    if (recovered.status !== 'live') throw new Error('Expected live status on retry');
-    expect(recovered.entries).toHaveLength(1);
-    expect(recovered.entries[0]?.text).toBe(longMessage);
-
-    // Case B: single line longer than the read window (no newline inside first maxBytes + 32KiB)
-    const hugeLine = `${stageLogLine(longMessage)}${stageLogLine('y'.repeat(40_000))}`;
-    await writeFile(fixture.first.logPath, hugeLine, 'utf8');
-    const hugeTruncated = await reader({
-      reference: fixture.first.reference,
-      after: recovered.nextCursor,
-      maxBytes: 512,
-    });
-    expect(hugeTruncated.status).toBe('truncated');
-
-    // Case C: already-aborted signal fails fast at lock acquisition
+    // Case D: already-aborted signal fails fast at lock acquisition
     const aborted = new AbortController();
     aborted.abort(new Error('live-log-aborted'));
     await expect(

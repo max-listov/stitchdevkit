@@ -7,11 +7,8 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { hostAppsPlatformPaths } from '../src/host-apps/paths.ts';
 import { renderNodeQueue, runNodeRunQueueCli } from '../src/node/run-queue-cli.ts';
 import { admitRun, type RunAdmissionOutcome } from '../src/run/admission.ts';
-import {
-  enterRunQueue,
-  readRunWaiters,
-  runQueueFile,
-} from '../src/run/admission-queue.ts';
+import { enterRunQueue, readRunWaiters } from '../src/run/admission-queue.ts';
+import { runQueueFile } from '../src/run/admission-registry.ts';
 import {
   endDelivery,
   namedDeliveries,
@@ -310,7 +307,7 @@ test('the place of short runs goes to the short run of a delivery first', async 
   await start();
   const lint = await wait('lint', { short: true });
   clock.minute = 1;
-  const short = { places: 1, memoryRefusal: async () => null };
+  const short = { places: 1 };
   const format = await wait('format', {
     ...{ project: 'product', delivery: 'app', short: true },
   });

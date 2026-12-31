@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { createWireClient, WireClientError } from '@stitchwire/client';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import type { ReleaseLifecycleNotifier } from '../../release/lifecycle-notification.ts';
+import type { NodeReleaseNewsWriter } from '../../release-history/news-contract.ts';
 import type { NodeReleaseObservationNotification } from '../observation/release-exporter.ts';
 import { createFittingWireClient } from '../service/wire-client-socket.ts';
 import { withNodeStateLock } from '../state-lock.ts';
@@ -19,6 +20,7 @@ type NodeReleaseLifecycleBinding = {
   observationNotifier?: (
     notification: NodeReleaseObservationNotification,
   ) => Promise<void>;
+  newsNotifier?: (news: NodeReleaseNewsWriter) => Promise<void>;
   status: NodeReleaseLifecycleBindingStatus;
   adapter: 'stitchwire-events/v1' | null;
   close: () => Promise<void>;
@@ -221,6 +223,13 @@ export function createNodeReleaseLifecycleBinding(
         cursor: notification.nextCursor,
         observedAt: new Date().toISOString(),
         data: JSON.stringify(notification),
+      }),
+    newsNotifier: (news) =>
+      publish({
+        topic,
+        cursor: news.mark,
+        observedAt: new Date().toISOString(),
+        data: JSON.stringify(news),
       }),
     status: 'configured',
     adapter: transport.kind,

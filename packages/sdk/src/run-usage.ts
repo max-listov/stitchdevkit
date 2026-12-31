@@ -1,7 +1,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { processTreeResidentBytes } from '../release/src/system/process-tree-memory.ts';
+import { createGuestMeter } from '../release/src/system/launchd-guests.ts';
+import {
+  type ProcessTable,
+  readProcessTable,
+} from '../release/src/system/process-table.ts';
+import { processTreeMemoryBytes } from '../release/src/system/process-tree-memory.ts';
 import { LIBC_LIBRARY } from './libc.ts';
 import { loadOnDemand } from './load-on-demand.ts';
 
@@ -10,7 +15,8 @@ import { loadOnDemand } from './load-on-demand.ts';
  * on macOS alike, so a run is measured without a look at its processes one by one. A run in a scope of
  * its own is also read from its cgroup, which counts a process nobody waited for and says the memory;
  * the scope is gone with its last process, so it is sampled while it lives. Without a scope the memory
- * is that of the processes below this one, and a page two of them share is counted in both.
+ * is that of the processes below this one, and a page two of them share is counted in both. On macOS the
+ * virtual machines and simulators the run called for are counted with it (`launchd-guests.ts`).
  */
 const SAMPLE_MS = 1_000;
 /** The command enters its scope a moment after it is started. */
@@ -20,9 +26,9 @@ export const RunUsageSchema = z.object({
   /** CPU time of the run and of everything it started; `null` where the system did not say. */
   cpuMs: z.int().min(0).nullable(),
   /**
-   * The most memory a sample saw, a sample a second: the anonymous memory of the scope, and the
-   * resident memory of the processes for a run without one, which is every run on macOS. `null` for a
-   * run that ended before the first sample.
+   * The most memory a sample saw, a sample a second: the anonymous memory of the scope, and for a run without one
+   * the memory of its processes, which is what is resident on Linux and the footprint on macOS. `null` for a run
+   * that ended before the first sample.
    */
   peakMemoryBytes: z.int().min(0).nullable(),
 });
@@ -105,6 +111,8 @@ export interface RunMeter {
 export async function startRunMeter(input: {
   unit: string | null;
   own: boolean;
+  /** What a test replaces: the processes of a Mac. */
+  readGuests?: () => Promise<ProcessTable>;
 }): Promise<RunMeter> {
   const { unit } = input;
   const cpu = await cpuReader(input.own);
@@ -114,12 +122,26 @@ export async function startRunMeter(input: {
   let directory: string | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  const readTable =
+    input.readGuests ?? (process.platform === 'darwin' ? readProcessTable : null);
+  const guests = createGuestMeter({ root: process.pid, startedAt: Date.now() });
   const sampleTree = async (): Promise<void> => {
     // tolerates: a process table that could not be read once; the next sample reads it again.
-    const read = await processTreeResidentBytes(new Set([process.pid]), {
+    const table = (await readTable?.().catch(() => null)) ?? null;
+    if (readTable !== null && table === null) return;
+    // tolerates: the same, on a system where every process is read by itself.
+    const read = await processTreeMemoryBytes(new Set([process.pid]), {
       below: !input.own,
+      ...(table === null
+        ? {}
+        : { platform: 'darwin', readTable: () => Promise.resolve(table) }),
     }).catch(() => null);
-    peakMemoryBytes = larger(peakMemoryBytes, read?.get(process.pid) ?? null);
+    const guest = table === null ? 0 : guests.see(table, Date.now()).memoryBytes;
+    const own = read?.get(process.pid) ?? null;
+    peakMemoryBytes = larger(
+      peakMemoryBytes,
+      own === null && guest === 0 ? null : (own ?? 0) + guest,
+    );
   };
   const sampleScope = async (scope: string): Promise<void> => {
     directory ??= await scopeDirectory(scope);
@@ -147,10 +169,11 @@ export async function startRunMeter(input: {
     read: () => {
       const now = cpu();
       /* Both count too little and never too much: a child nobody waited for, a last part of a second. */
-      const cpuMs = larger(
+      const measured = larger(
         before === null || now === null ? null : now - before,
         scopeCpuMs,
       );
+      const cpuMs = measured === null ? null : measured + guests.read().cpuMs;
       return cpuMs === null && peakMemoryBytes === null
         ? null
         : { cpuMs: cpuMs === null ? null : Math.round(cpuMs), peakMemoryBytes };

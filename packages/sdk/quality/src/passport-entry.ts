@@ -90,6 +90,8 @@ export {
   RepositoryBoundariesSchema,
   RequiredFieldSchema,
   RequiredParticipantRoleSchema,
+  type RequiredSection,
+  RequiredSectionSchema,
   RequirementBasisSchema,
   RestrictedImportSchema,
   RuleSinceSchema,

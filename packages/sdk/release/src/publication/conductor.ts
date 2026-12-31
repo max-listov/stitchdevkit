@@ -9,6 +9,7 @@ import { overranCommandBound } from '../../../src/command-error.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import { ReleasePublicationIdentitySchema } from '../contract/observation.ts';
+import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
 import { readDeclaredReleaseContent } from '../release/content.ts';
 import {
   assertReleaseContentIdentity,
@@ -18,6 +19,17 @@ import {
 import type { ReleaseIntentDeclaration } from '../release/intent-evidence.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
 import { PublicationPlannedStagesSchema } from './observation-contract.ts';
+import {
+  type EarlierPublicationParts,
+  type EarlierPublicationPartsQuestion,
+  type PublicationPart,
+  publicationPartBounds,
+  readEarlierPublicationParts,
+} from './parts.ts';
+import {
+  type PublicationProgress,
+  publicationProgressEnvironment,
+} from './parts-contract.ts';
 import { assertPublicationProjectMatchesRepository } from './project-id-guard.ts';
 import { publicationFailureDetail } from './projection.ts';
 import { publisherEnvironment } from './publisher-process.ts';
@@ -32,6 +44,11 @@ import { publisherEnvironment } from './publisher-process.ts';
  * the next one starting, a run that stopped is shown by one `failed` and nothing
  * after it, and evidence learned mid-run has to appear on every transition from
  * then on or the finished run points at nothing.
+ *
+ * A release may be made in parts: built now, published later, installed later still. It stays one record.
+ * The project gives the whole plan and names the part, a part goes on in the record the one before it
+ * stopped in, and only the last stage of the plan writes `verified`. Projects that cut the plan themselves
+ * wrote every part as a release of its own, the first of them verified before anything was published.
  *
  * None of that is a project's business, and two projects had already written it
  * twice: line for line the same code, differing only in identity and in which
@@ -94,21 +111,23 @@ export type ConductedPublication = {
   readonly actor?: Actor;
   readonly attemptNumber?: ReleaseAttemptNumber;
   readonly identity: PublicationConductorIdentity;
-  /** The run id, one per invocation; the ledger keys a run by it. */
+  /** The run id; the ledger keys a run by it. A part that goes on in an earlier record keeps that record's id. */
   readonly id: string;
   readonly version: string;
   readonly sha: string;
   /** The tag this publication is cut from, when the project cuts one. */
   readonly tag?: string | null;
-  /** Exactly the stages this invocation will run, in order. */
+  /** The whole plan of the release, in order, also when this start runs a part of it. */
   readonly stages: readonly string[];
+  /** The stage after which anybody can take the version. What follows it installs, rolls out or attests. */
+  readonly publishStage: string;
   /** The run that actually published, once there is one to point at. */
   ciUrl: string | null;
-  /** Where the published thing can be seen, once it can. */
+  /** Where the published thing can be seen. It is recorded from the moment the version is out. */
   releaseUrl: string | null;
 };
 
-export type ConductedTransition = {
+export type ConductedTransition = PublicationProgress & {
   readonly stage: string;
   readonly state: 'running' | 'verified' | 'failed';
   readonly durationMs: number | null;
@@ -118,16 +137,32 @@ export type ConductedTransition = {
   readonly detail?: string;
 };
 
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
 /** `null` when the transition was recorded, otherwise why it was not. */
-export type PublicationConductorJournal = (
-  publication: ConductedPublication,
-  transition: ConductedTransition,
-) => Promise<string | null>;
+export type PublicationConductorJournal = {
+  (
+    publication: ConductedPublication,
+    transition: ConductedTransition,
+  ): Promise<string | null>;
+  /** What this journal holds of the same release. Without it every part is a record of its own. */
+  readonly earlierParts?: (
+    question: EarlierPublicationPartsQuestion,
+  ) => Promise<EarlierPublicationParts>;
+};
 
 export type ConductedStage = { readonly name: string; readonly run: () => Promise<void> };
 
 export type ConductedOutcome = {
-  state: 'verified' | 'failed';
+  /** `paused`: every stage of this part is done, and the release has stages left. */
+  state: 'verified' | 'failed' | 'paused';
+  /** The record of the release, which is an earlier one when this part went on in it. */
+  id: string;
+  /** When the version came out; `null` while it has not. */
+  publishedAt: string | null;
+  /** The stage to go on with; `null` unless the release is paused. */
+  pausedBefore: string | null;
   /** The stage that stopped the run, or `null` when none did. */
   failedStage: string | null;
   /**
@@ -211,7 +246,11 @@ export function publicationObserveArgv(
   ];
 }
 
-export type PublicationJournalSpawn = (argv: readonly string[]) => Promise<{
+export type PublicationJournalSpawn = (
+  argv: readonly string[],
+  /** What the transition says beside its arguments. */
+  environment: Readonly<Record<string, string>>,
+) => Promise<{
   exitCode: number | null;
   stderr: string;
 }>;
@@ -222,13 +261,16 @@ export const PUBLICATION_JOURNAL_TIMEOUT_MS = 10_000;
 /** A journal write is a line of text; its diagnostic is a short one. */
 const PUBLICATION_JOURNAL_MAX_OUTPUT_BYTES = 65_536;
 
-const spawnPublicationObserve: PublicationJournalSpawn = async (argv) => {
+const spawnPublicationObserve: PublicationJournalSpawn = async (argv, environment) => {
   const [command, ...args] = argv;
   if (command === undefined) throw new Error('publication-journal-command-empty');
   try {
     const result = await runFiniteCommand({
       argv: [command, ...args],
-      environment: ambientEnvironmentWithoutInspector(await publisherEnvironment()),
+      environment: ambientEnvironmentWithoutInspector({
+        ...(await publisherEnvironment()),
+        ...environment,
+      }),
       descendants: 'terminate-after-leader',
       output: { capture: { maxBytes: PUBLICATION_JOURNAL_MAX_OUTPUT_BYTES } },
       timeoutMs: PUBLICATION_JOURNAL_TIMEOUT_MS,
@@ -253,63 +295,55 @@ const spawnPublicationObserve: PublicationJournalSpawn = async (argv) => {
  * duplicate. A third would only lengthen a release nobody is watching.
  */
 export function commandPublicationJournal(
-  input: { command?: string; spawn?: PublicationJournalSpawn } = {},
+  input: {
+    command?: string;
+    spawn?: PublicationJournalSpawn;
+    /** Where the command keeps the journal, when that is not the place of this machine. */
+    publicationRoot?: string;
+  } = {},
 ): PublicationConductorJournal {
   const command = input.command ?? 'publication-observe';
   const spawn = input.spawn ?? spawnPublicationObserve;
-  return async (publication, transition) => {
+  const write = async (
+    publication: ConductedPublication,
+    transition: ConductedTransition,
+  ): Promise<string | null> => {
     let detail = '';
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const result = await spawn(
         publicationObserveArgv(publication, transition, command),
+        publicationProgressEnvironment(transition),
       );
       if (result.exitCode === 0) return null;
       detail = `exit ${result.exitCode ?? 'killed'}: ${result.stderr.trim().slice(-300)}`;
     }
     return detail;
   };
+  return Object.assign(write, {
+    earlierParts: async (question: EarlierPublicationPartsQuestion) =>
+      await readEarlierPublicationParts(
+        input.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot,
+        question,
+      ),
+  });
 }
 
-/**
- * The stages a run executes, starting at a named one.
- *
- * A resumed run declares only the stages it will actually run. Declaring all of
- * them would put stages in the ledger that this invocation never touches, and
- * the reader would show a run stuck before its first step forever.
- */
-export function conductedStagesFrom<T extends { readonly name: string }>(
-  stages: readonly T[],
-  from?: string,
-): T[] {
-  if (from === undefined) return [...stages];
-  const index = stages.findIndex((stage) => stage.name === from);
-  if (index < 0)
-    throw new Error(
-      `unknown stage ${from}; stages are ${stages.map((stage) => stage.name).join(', ')}`,
-    );
-  return stages.slice(index);
-}
-
-const message = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
-/**
- * Run the stages in order and write their transitions.
- *
- * The declaration is validated before the first stage runs, not as each
- * transition is written: a run refused half way through has already published
- * something, and the refusal it deserved was available before it started.
- */
-export async function conductPublication(input: {
+type ConductInput = {
   publication: ConductedPublication;
+  /** Every stage of the plan, also when `from` or `until` names a part of it. */
   stages: readonly ConductedStage[];
   journal: PublicationConductorJournal;
   report: (line: string) => void;
   /** Injected so a test measures durations without waiting for them. */
   clock?: () => number;
-}): Promise<ConductedOutcome> {
-  const { publication, stages, journal, report } = input;
-  const clock = input.clock ?? (() => performance.now());
+  now?: () => Date;
+} & PublicationPart;
+
+/** Everything a declaration can be refused for, read before the first stage runs. */
+async function checkedReleaseContent(
+  input: ConductInput,
+): Promise<ReleaseContent | undefined> {
+  const { publication, stages } = input;
   PublicationConductorIdentitySchema.parse(publication.identity);
   const releaseContent =
     publication.releaseContent ??
@@ -345,31 +379,86 @@ export async function conductPublication(input: {
     stages.length === 0 ||
     stages.map((stage) => stage.name).join(',') !== publication.stages.join(',')
   )
+    throw new Error('a publication declares every stage of its plan, and at least one');
+  if (!publication.stages.includes(publication.publishStage))
     throw new Error(
-      'a publication declares exactly the stages it runs, and at least one',
+      `the stage that publishes is ${publication.publishStage}; stages are ${publication.stages.join(', ')}`,
     );
+  return releaseContent;
+}
+
+/**
+ * Run the stages in order, or the part of them that `from` and `until` name, and write their transitions.
+ *
+ * The declaration is validated before the first stage runs, not as each
+ * transition is written: a run refused half way through has already published
+ * something, and the refusal it deserved was available before it started.
+ *
+ * A part begins in the record of the same version and commit that stopped right before `from`. When there is
+ * none, as after a failure, it begins a record of its own, whose plan is the stages still ahead: declaring
+ * the others would show a run stuck before a step it never takes.
+ */
+export async function conductPublication(input: ConductInput): Promise<ConductedOutcome> {
+  const { publication, stages, journal, report } = input;
+  const clock = input.clock ?? (() => performance.now());
+  const now = input.now ?? (() => new Date());
+  const releaseContent = await checkedReleaseContent(input);
+  const { first, end } = publicationPartBounds(publication.stages, input);
   const actor = publication.actor ?? (await resolveActorAsync());
   const cwd =
     publication.cwd === null
       ? null
       : (explicitPublicationCwd(publication) ?? resolveRunCwd());
   let journalFailures = 0;
+  let earlier: EarlierPublicationParts = { continues: null, publishedAt: null };
+  try {
+    earlier =
+      (await journal.earlierParts?.({ ...publication, from: input.from })) ?? earlier;
+  } catch (error) {
+    // tolerates: a release does not fail by its observer; the part is recorded on its own and the loss is counted.
+    journalFailures += 1;
+    report(`journal did not tell the earlier parts of the release: ${message(error)}`);
+  }
+  const id = earlier.continues ?? publication.id;
+  const plan =
+    earlier.continues === null ? publication.stages.slice(first) : publication.stages;
+  let { publishedAt } = earlier;
+  if (earlier.continues !== null) report(`goes on in the record ${id}`);
   const durations: Record<string, number> = {};
   const record = async (transition: ConductedTransition) => {
     const failure = await journal(
       {
         ...publication,
+        id,
+        stages: plan,
+        releaseUrl: publishedAt === null ? null : publication.releaseUrl,
+        /* The record has its number since its first part. */
+        ...(earlier.continues === null ? {} : { attemptNumber: undefined }),
         actor,
         ...(cwd === null ? {} : { cwd }),
         ...(releaseContent ? { releaseContent } : {}),
       },
-      transition,
+      { ...transition, ...(publishedAt === null ? {} : { publishedAt }) },
     );
     if (failure === null) return;
     journalFailures += 1;
     report(`journal did not record ${transition.stage} ${transition.state}: ${failure}`);
   };
-  for (const [index, stage] of stages.entries()) {
+  const outcome = (
+    state: ConductedOutcome['state'],
+    said: Partial<Pick<ConductedOutcome, 'failedStage' | 'pausedBefore'>> = {},
+  ): ConductedOutcome => ({
+    state,
+    id,
+    publishedAt,
+    pausedBefore: null,
+    failedStage: null,
+    ...said,
+    journalFailures,
+    durations,
+  });
+  const pausedBefore = publication.stages[end];
+  for (const [index, stage] of stages.slice(first, end).entries()) {
     await record({ stage: stage.name, state: 'running', durationMs: null });
     report(`${stage.name} running`);
     const began = clock();
@@ -385,12 +474,13 @@ export async function conductPublication(input: {
         detail: publicationFailureDetail(message(error)),
       });
       report(`${stage.name} failed after ${durationMs} ms: ${message(error)}`);
-      return { state: 'failed', failedStage: stage.name, journalFailures, durations };
+      return outcome('failed', { failedStage: stage.name });
     }
     const durationMs = Math.round(clock() - began);
     durations[stage.name] = durationMs;
     report(`${stage.name} done in ${durationMs} ms`);
-    if (index === stages.length - 1)
+    if (stage.name === publication.publishStage) publishedAt ??= now().toISOString();
+    if (first + index === stages.length - 1)
       await record({ stage: stage.name, state: 'verified', durationMs });
     else
       await record({
@@ -398,7 +488,12 @@ export async function conductPublication(input: {
         state: 'running',
         durationMs,
         transitionKey: 'stage-completed',
+        ...(first + index === end - 1 && pausedBefore !== undefined
+          ? { pausedBefore }
+          : {}),
       });
   }
-  return { state: 'verified', failedStage: null, journalFailures, durations };
+  if (pausedBefore === undefined) return outcome('verified');
+  report(`paused before ${pausedBefore}`);
+  return outcome('paused', { pausedBefore });
 }

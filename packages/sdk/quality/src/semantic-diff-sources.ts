@@ -78,7 +78,7 @@ function outsideSkippedDirectories(entry: DiffEntry): boolean {
 /**
  * Every change of the working tree against `HEAD` under `root`: what `git diff -M` reports (staged
  * and unstaged, renames paired) and the untracked files Git does not ignore, outside the
- * directories no scan reads (`node_modules`, `dist`, `build`, `.next`, `generated`).
+ * directories no scan reads (`node_modules`, `generated`).
  *
  * A listing Git refuses to give is a failure of the detector, raised to its caller, never an
  * empty diff: "nothing changed" is an answer only Git can give.

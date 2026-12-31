@@ -347,9 +347,17 @@ function parseErrorMessage(error: unknown): string {
   return String(error);
 }
 
+/**
+ * What every file says by itself. `clean` is told of each one without a finding that asked no other module: read
+ * again with the same rules and manifests, it says the same, so a caller may leave it out.
+ */
 export function findSemanticFindings(
-  files: string[],
-  options: { root?: string; strictSignals?: StrictSignalsProfile } = {},
+  files: readonly string[],
+  options: {
+    root?: string;
+    strictSignals?: StrictSignalsProfile;
+    clean?: (file: string) => void;
+  } = {},
 ): SemanticFinding[] {
   const findings: SemanticFinding[] = [];
   const root = options.root === undefined ? undefined : resolve(options.root);
@@ -357,6 +365,7 @@ export function findSemanticFindings(
   const packageTypeCache = new Map<string, PackageModuleType>();
   const programs = new ProgramNames();
   for (const file of files) {
+    const [found, asked] = [findings.length, types.asked];
     const source = readFileSync(file, 'utf8');
     const parsed = parseSync(file, source);
     if (parsed.errors.length > 0) {
@@ -485,6 +494,7 @@ export function findSemanticFindings(
         detail: hit.detail,
       });
     }
+    if (findings.length === found && types.asked === asked) options.clean?.(file);
   }
   return findings;
 }

@@ -1,11 +1,16 @@
-import { serviceCaller } from '@stitchwire/client';
-import { implement } from 'stitchkit/server';
+import { serviceCaller } from '@stitchwire/client/server';
+import { AppError, implement } from 'stitchkit/server';
+import { followHostAppsLog } from '../../host-apps/log-follow.ts';
+import type { LogSubscriptions } from '../../log-follow/subscriptions.ts';
 import { NODE_RELEASE_HISTORY_READ } from '../../release-history/contract.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import { NODE_DEV_STANDS_READ } from '../dev-stands/contract.ts';
 import { NODE_EVENTS_READ } from '../events/contract.ts';
 import { NODE_TARGET_LOG_READ } from '../logs/contract.ts';
-import { nodeObservationContract } from '../observation/contract.ts';
+import {
+  HOST_APPS_LOG_FOLLOW,
+  nodeObservationContract,
+} from '../observation/contract.ts';
 import { NODE_ROUTE_LOGS_READ } from '../route-logs/contract.ts';
 import { NODE_SNAPSHOT_READ } from '../snapshot/contract.ts';
 import type { WorktreeObservationService } from '../worktree/observation-service.ts';
@@ -25,6 +30,9 @@ function callerOf(req: Request | undefined): string | null {
 export function residentNodeObservationService(input: {
   processRequest: ReturnType<typeof createResidentNodeReadProcessor>;
   worktree: WorktreeObservationService;
+  logs: LogSubscriptions;
+  /** The log reader of the node's applications; absent on a node without a profile. */
+  logSlice?: Parameters<typeof followHostAppsLog>[0]['logSlice'] | undefined;
 }) {
   const { processRequest, worktree } = input;
   return implement(nodeObservationContract, {
@@ -189,6 +197,29 @@ export function residentNodeObservationService(input: {
         },
         'observation',
       ),
+    [HOST_APPS_LOG_FOLLOW]: ({ input: request, req, signal }) => {
+      const caller = callerOf(req);
+      const { logSlice } = input;
+      if (!caller || !logSlice)
+        throw new AppError('LOG_FOLLOW_UNAVAILABLE', {
+          message: caller
+            ? 'this node serves no application logs'
+            : 'the request carries no caller, so its subscriptions cannot be counted',
+          status: 503,
+        });
+      return input.logs.open({
+        caller,
+        signal,
+        follow: (following) =>
+          followHostAppsLog({
+            logSlice,
+            target: request.target,
+            lines: request.lines,
+            cursor: request.cursor,
+            signal: following,
+          }),
+      });
+    },
     /*
      * The caller is refused rather than defaulted when the header is absent:
      * it is absent only when the request did not come through the declared

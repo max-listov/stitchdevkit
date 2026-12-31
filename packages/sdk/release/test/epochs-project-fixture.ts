@@ -6,10 +6,8 @@ import {
   documentVocabulary,
   writtenLabel,
 } from '../../quality/src/document-vocabulary.ts';
-import type {
-  EpochOpenRequest,
-  EpochsDeclarationSchema,
-} from '../src/epochs/baseline-contract.ts';
+import type { EpochOpenRequest } from '../src/epochs/baseline-contract.ts';
+import type { EpochsDeclarationSchema } from '../src/epochs/declaration-contract.ts';
 import type { NodeEpochEnvironment } from '../src/epochs/node-ops.ts';
 import type { EpochTransport } from '../src/epochs/remote.ts';
 import { runEpochCli } from '../src/epochs/repo-cli.ts';

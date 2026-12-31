@@ -3,7 +3,7 @@ import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { anchoredChild, heldDirectoryIs } from '../../../../src/anchored-path.ts';
 import { lstatOrNull, lstatOrNullSync } from '../../../../src/fs-presence.ts';
-import { canonicalRepositoryPath } from '../../system/repository-path.ts';
+import { canonicalRepositoryPath } from '../../system/canonical-repository-path.ts';
 import { DevStandError, type DevStandErrorCode } from './errors.ts';
 import { type MountPointReader, readMountPoints } from './mount-points.ts';
 

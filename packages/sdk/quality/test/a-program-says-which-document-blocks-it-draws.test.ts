@@ -25,7 +25,7 @@ const values = (data: unknown): string[] =>
   data !== null && typeof data === 'object' ? Object.values(data).flatMap(values) : [String(data)];
 const text = await Bun.file(process.argv.at(-1)!).text();
 for (const [, lang = '', code = ''] of text.matchAll(/^\`\`\`(\\S+)\\n([\\s\\S]*?)\\n\`\`\`$/gm))
-  console.log(raw.includes(lang) ? code : cards.includes(lang) ? 'A block ' + lang : values(JSON.parse(code)).join('\\n'));
+  console.log(raw.includes(lang) ? code : cards.includes(lang) ? 'A block ' + lang : lang === 'mockup' ? code.replace(/<style>[^]*?<\\/style>|<[^>]*>/g, '') : values(JSON.parse(code)).join('\\n'));
 `;
 
 async function program(

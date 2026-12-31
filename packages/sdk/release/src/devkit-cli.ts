@@ -13,6 +13,8 @@ export async function runDevkitCli(input: {
   cwd?: string;
   env?: Readonly<Record<string, string | undefined>>;
   allowMachineDelegation?: boolean;
+  /** This process was started for the command and for nothing else (`command-rest.ts`). */
+  ownsProcess?: boolean;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
   signal?: AbortSignal;
@@ -41,6 +43,7 @@ export async function runDevkitCli(input: {
     stdout,
     stderr,
     ...(input.runPlace ? { runPlace: input.runPlace } : {}),
+    ...(input.ownsProcess ? { ownsProcess: true } : {}),
     ...(input.location ? { location: input.location } : {}),
   });
   if (delegatedCode !== null) return delegatedCode;
@@ -67,6 +70,7 @@ if (import.meta.main) {
   const code = await runDevkitCli({
     args: Bun.argv.slice(2),
     allowMachineDelegation: true,
+    ownsProcess: true,
   });
   process.exitCode = code;
   await flushNodeProcessStreams();

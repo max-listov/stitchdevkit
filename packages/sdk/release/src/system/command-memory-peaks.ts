@@ -1,6 +1,6 @@
 import {
   isProcessTreeMemorySupported,
-  processTreeResidentBytes,
+  processTreeMemoryBytes,
 } from './process-tree-memory.ts';
 
 /** How often the running commands are read together; a compiler's peak lasts seconds, not milliseconds. */
@@ -42,7 +42,7 @@ export function sampleCommandMemoryPeaks(
     return { track: () => {}, untrack: () => null, finish: async () => {} };
   const read =
     input.readTrees ??
-    ((roots: ReadonlySet<number>) => processTreeResidentBytes(roots, { platform }));
+    ((roots: ReadonlySet<number>) => processTreeMemoryBytes(roots, { platform }));
   const tracked = new Map<string, { pid: number; peakBytes: number; samples: number }>();
   let stopped = false;
   let timer: ReturnType<typeof setInterval> | null = null;

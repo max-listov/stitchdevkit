@@ -198,7 +198,7 @@ export const NodeRunProgressSnapshotSchema = z.discriminatedUnion('status', [
 ]);
 export type NodeRunProgressSnapshot = z.infer<typeof NodeRunProgressSnapshotSchema>;
 
-const RunProgressVisibilitySchema = z.enum(['group', 'private']);
+export const RunProgressVisibilitySchema = z.enum(['group', 'private']);
 export type RunProgressVisibility = z.infer<typeof RunProgressVisibilitySchema>;
 
 const RunProgressEnvironmentSchema = z.strictObject({

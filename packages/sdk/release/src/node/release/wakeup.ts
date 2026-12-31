@@ -2,6 +2,7 @@ import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing } from '../../../../src/fs-presence.ts';
+import { createPathWatch } from '../../../../src/path-watch.ts';
 import { readHostAppsCatalog } from '../../host-apps/catalog.ts';
 import type { HostAppsProfile } from '../../host-apps/profile.ts';
 import {
@@ -9,7 +10,6 @@ import {
   type NodeReleaseObservationNotification,
 } from '../observation/release-exporter.ts';
 import { ObservationIndexRefusedError, readState } from '../observation/release-state.ts';
-import { createReleaseJournalWatch } from './journal-watch.ts';
 import { createNodeReleaseLifecycleBinding } from './lifecycle-notifier.ts';
 import { createReleaseWakeupDiagnostics } from './wakeup-diagnostics.ts';
 import {
@@ -105,7 +105,7 @@ export async function startNodeReleaseWakeup(input: {
       });
     }, delay);
   };
-  const watcher = createReleaseJournalWatch(() => {
+  const watcher = createPathWatch(() => {
     watchGeneration += 1;
     dirty = true;
     if (!active) schedule(25);
@@ -129,7 +129,10 @@ export async function startNodeReleaseWakeup(input: {
         directory: true,
       },
       ...[...roots].flatMap((root) => [
-        { path: path.join(root, 'state/runtime/observation/entries'), directory: true },
+        {
+          path: path.join(root, 'state/runtime/observation/entries'),
+          directory: true as const,
+        },
         { path: path.join(root, 'state/runtime/observation/retention.json') },
       ]),
     ]);

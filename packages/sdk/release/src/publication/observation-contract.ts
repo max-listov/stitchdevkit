@@ -105,10 +105,19 @@ const ReleasePublicationEventPayloadCommonShape = {
   publisher: PublicationPublisherSchema.optional(),
   /** Working directory (checkout root) the publication was conducted from, when known. */
   cwd: z.string().min(1).max(4096).nullable().optional(),
+  /** When the stage that publishes ended; absent while it has not, and when the publisher does not say. */
+  publishedAt: UtcInstantSchema.optional(),
+  /** The stage the release goes on with, when a part of it was asked to stop here. */
+  pausedBefore: PublicationStageSchema.optional(),
 };
 
 function refinePublicationEventPayload(
-  value: { plannedStages: string[]; stage: string; transitionOrdinal: number },
+  value: {
+    plannedStages: string[];
+    stage: string;
+    transitionOrdinal: number;
+    pausedBefore?: string | undefined;
+  },
   context: z.RefinementCtx,
 ): void {
   if (!value.plannedStages.includes(value.stage)) {
@@ -116,6 +125,16 @@ function refinePublicationEventPayload(
       code: 'custom',
       path: ['stage'],
       message: `a publication cannot be in a stage it did not declare: ${value.stage}`,
+    });
+  }
+  if (
+    value.pausedBefore !== undefined &&
+    !value.plannedStages.includes(value.pausedBefore)
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['pausedBefore'],
+      message: `a publication cannot go on with a stage it did not declare: ${value.pausedBefore}`,
     });
   }
   if (value.transitionOrdinal > value.plannedStages.length) {
@@ -228,6 +247,10 @@ export const PublicationRunSchema = z.object({
   attemptNumber: ReleaseAttemptNumberSchema.optional(),
   /** Working directory (checkout root) the publication was conducted from, when known. */
   cwd: z.string().min(1).max(4096).nullable().optional(),
+  /** When the version came out; `null` while it has not, and when the publisher does not say. */
+  publishedAt: UtcInstantSchema.nullable().default(null),
+  /** The stage a release made in parts goes on with; `null` unless it stands between two parts. */
+  pausedBefore: PublicationStageSchema.nullable().default(null),
   evidence: PublicationEvidenceSchema,
   releaseIntent: ReleaseIntentDeclarationSchema.optional(),
   stages: z.array(

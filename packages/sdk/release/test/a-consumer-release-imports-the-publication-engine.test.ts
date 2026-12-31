@@ -3,7 +3,6 @@ import {
   type ConductedPublication,
   type ConductedStage,
   commandPublicationJournal,
-  conductedStagesFrom,
   conductPublication,
 } from 'stitchdevkit/release/publication';
 
@@ -12,8 +11,10 @@ test('the publication engine is imported from its public subpath', () => {
   expect(typeof conductPublication).toBe('function');
   expect(typeof commandPublicationJournal).toBe('function');
   const stage: ConductedStage = { name: 'gate', run: async () => {} };
-  const stages = conductedStagesFrom([stage]);
-  const planned: Pick<ConductedPublication, 'stages'> = { stages: ['gate'] };
-  expect(stages.map((entry) => entry.name)).toEqual(['gate']);
+  const planned: Pick<ConductedPublication, 'stages' | 'publishStage'> = {
+    stages: ['gate'],
+    publishStage: 'gate',
+  };
+  expect(stage.name).toBe('gate');
   expect(planned.stages).toEqual(['gate']);
 });

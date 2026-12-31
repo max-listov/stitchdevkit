@@ -2,9 +2,9 @@
 title: DevKit remains consumer-agnostic
 description: DevKit validates its public contracts without discovering, cloning, dispatching or tracking repositories that install it.
 type: decision
-status: active
+status: accepted
 created: 2026-08-14
-updated: 2026-08-14
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # DevKit remains consumer-agnostic

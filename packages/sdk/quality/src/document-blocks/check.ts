@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { type BenchBlock, BenchBlockSchema } from './bench.ts';
-import { type Chart, ChartSchema } from './chart.ts';
+import { type Chart, ChartSchema, chartAsWrittenNow } from './chart.ts';
+import { type Mockup, MockupSchema, mockupRefusal } from './mockup.ts';
 import { type OffersBlock, OffersBlockSchema } from './offers.ts';
 import {
   type Callout,
@@ -27,6 +28,7 @@ export const DOCUMENT_BLOCK_SCHEMAS: {
   readonly offers: typeof OffersBlockSchema;
   readonly benchmark: typeof TextBenchBlockSchema;
   readonly bench: typeof BenchBlockSchema;
+  readonly mockup: typeof MockupSchema;
 } = {
   callout: CalloutSchema,
   metrics: MetricsSchema,
@@ -37,6 +39,7 @@ export const DOCUMENT_BLOCK_SCHEMAS: {
   offers: OffersBlockSchema,
   benchmark: TextBenchBlockSchema,
   bench: BenchBlockSchema,
+  mockup: MockupSchema,
 };
 
 /** Union of the built-in document data block fence names. */
@@ -60,7 +63,8 @@ export type BuiltinDocumentBlockSuccess =
   | { readonly ok: true; readonly lang: 'graph'; readonly data: Graph }
   | { readonly ok: true; readonly lang: 'offers'; readonly data: OffersBlock }
   | { readonly ok: true; readonly lang: 'benchmark'; readonly data: TextBenchBlock }
-  | { readonly ok: true; readonly lang: 'bench'; readonly data: BenchBlock };
+  | { readonly ok: true; readonly lang: 'bench'; readonly data: BenchBlock }
+  | { readonly ok: true; readonly lang: 'mockup'; readonly data: Mockup };
 
 /** Success payload for a caller-supplied extra block schema. */
 export interface ExtraDocumentBlockSuccess {
@@ -141,8 +145,15 @@ function parseRawWithSchema<L extends string, T>(
   return { ok: true, lang, data: parsed.data };
 }
 
+/** The one block whose text is not JSON. It is returned as it was written. */
+function readMockup(html: string): BuiltinDocumentBlockSuccess | DocumentBlockFailure {
+  const detail = mockupRefusal(html);
+  if (detail === null) return { ok: true, lang: 'mockup', data: html };
+  return { ok: false, kind: 'invalid', detail, reason: `cannot be drawn: ${detail}` };
+}
+
 function parseBuiltinBlock(
-  lang: DocumentBlockName,
+  lang: Exclude<DocumentBlockName, 'mockup'>,
   raw: unknown,
 ): BuiltinDocumentBlockSuccess | DocumentBlockFailure {
   switch (lang) {
@@ -179,25 +190,21 @@ function parseJsonPayload(
   }
 }
 
-/**
- * Strictly parse and validate one fenced document data block.
- * Rejects malformed JSON, Zod schema violations, and any extra fields dropped during parsing.
- */
-export function readDocumentBlock(lang: string, code: string): DocumentBlockVerdict;
-export function readDocumentBlock(
+type ExtraSchemas = Readonly<Record<string, z.ZodType>>;
+
+/** `earlier` is for a reader: a block of an earlier version is taken as it is written now. */
+function judgeDocumentBlock(
   lang: string,
   code: string,
-  extraSchemas: Readonly<Record<string, z.ZodType>>,
-): ExtendedDocumentBlockVerdict;
-export function readDocumentBlock(
-  lang: string,
-  code: string,
-  extraSchemas?: Readonly<Record<string, z.ZodType>>,
+  extraSchemas: ExtraSchemas | undefined,
+  earlier: 'translated' | 'refused',
 ): ExtendedDocumentBlockVerdict {
   if (isKnownDocumentBlock(lang)) {
+    if (lang === 'mockup') return readMockup(code);
     const json = parseJsonPayload(code);
     if (!json.ok) return json;
-    return parseBuiltinBlock(lang, json.raw);
+    const isTranslated = lang === 'chart' && earlier === 'translated';
+    return parseBuiltinBlock(lang, isTranslated ? chartAsWrittenNow(json.raw) : json.raw);
   }
   const extraSchema =
     extraSchemas !== undefined && Object.hasOwn(extraSchemas, lang)
@@ -239,6 +246,35 @@ export function readDocumentBlock(
   };
 }
 
+/**
+ * Read one fenced document data block to show it.
+ * `mockup` is a piece of HTML and is returned as its text; every other block is strict JSON.
+ * Rejects malformed JSON, Zod schema violations, and any extra fields dropped during parsing. A block that an
+ * earlier version accepted is returned as it is written now; `checkDocumentBlocks` refuses it in a document.
+ */
+export function readDocumentBlock(lang: string, code: string): DocumentBlockVerdict;
+export function readDocumentBlock(
+  lang: string,
+  code: string,
+  extraSchemas: ExtraSchemas,
+): ExtendedDocumentBlockVerdict;
+export function readDocumentBlock(
+  lang: string,
+  code: string,
+  extraSchemas?: ExtraSchemas,
+): ExtendedDocumentBlockVerdict {
+  return judgeDocumentBlock(lang, code, extraSchemas, 'translated');
+}
+
+/**
+ * Blocks that belong to the answer of an agent. A program draws them there and sends back what was
+ * chosen; a document is only read, so the block would stand in it as its source.
+ */
+const ANSWER_BLOCKS: Readonly<Record<string, string>> = {
+  question:
+    'a question is asked in the answer of an agent, and nobody can answer it in a document — write the options as text or a table',
+};
+
 const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})([^\r\n]*)$/;
 
 function closingFencePattern(marker: string): RegExp {
@@ -248,7 +284,8 @@ function closingFencePattern(marker: string): RegExp {
 
 /**
  * Scan a Markdown document for built-in document data blocks, any declared `extraSchemas`
- * blocks, and retired `base-*` fences (which are always refused with their replacement name).
+ * blocks, retired `base-*` fences (which are always refused with their replacement name) and blocks
+ * that belong to an answer and not to a document.
  * Fences nested inside a longer outer fence (such as 4-backtick documentation examples) are skipped.
  */
 export function checkDocumentBlocks(
@@ -268,16 +305,14 @@ export function checkDocumentBlocks(
     let end = index + 1;
     while (end < lines.length && !closing.test(lines[end] ?? '')) end += 1;
     const isRetiredPrefix = lang.startsWith(RETIRED_BASE_PREFIX);
-    const shouldCheck =
-      isKnownDocumentBlock(lang) ||
-      isRetiredPrefix ||
-      (extraSchemas !== undefined && Object.hasOwn(extraSchemas, lang));
-    if (shouldCheck) {
+    const isDeclared = extraSchemas !== undefined && Object.hasOwn(extraSchemas, lang);
+    const answerOnly =
+      !isDeclared && Object.hasOwn(ANSWER_BLOCKS, lang) ? ANSWER_BLOCKS[lang] : undefined;
+    if (answerOnly !== undefined)
+      findings.push({ line: index + 1, lang, message: answerOnly });
+    if (isKnownDocumentBlock(lang) || isRetiredPrefix || isDeclared) {
       if (isRetiredPrefix) {
-        const verdict =
-          extraSchemas === undefined
-            ? readDocumentBlock(lang, '')
-            : readDocumentBlock(lang, '', extraSchemas);
+        const verdict = judgeDocumentBlock(lang, '', extraSchemas, 'refused');
         if (!verdict.ok) {
           findings.push({ line: index + 1, lang, message: verdict.reason });
         }
@@ -285,10 +320,7 @@ export function checkDocumentBlocks(
         findings.push({ line: index + 1, lang, message: 'unclosed block fence' });
       } else {
         const body = lines.slice(index + 1, end).join('\n');
-        const verdict =
-          extraSchemas === undefined
-            ? readDocumentBlock(lang, body)
-            : readDocumentBlock(lang, body, extraSchemas);
+        const verdict = judgeDocumentBlock(lang, body, extraSchemas, 'refused');
         if (!verdict.ok) {
           findings.push({ line: index + 1, lang, message: verdict.reason });
         }

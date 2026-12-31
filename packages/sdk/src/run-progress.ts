@@ -3,6 +3,7 @@ import path from 'node:path';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { type Actor, StrictActorSchema } from './actor.ts';
 import { loadOnDemand } from './load-on-demand.ts';
+import { appendRunEnd } from './run-changes.ts';
 import {
   computeRunPlanDigest,
   formatRunProgressActorEnvironment,
@@ -36,7 +37,12 @@ import {
   refusesRealNodeRoot,
   resolveStandaloneProgressContext,
 } from './run-progress-store.ts';
-import { type RunRecorder, recordRun, runTimeSteps } from './run-record.ts';
+import {
+  isKeptByItsHolder,
+  type RunRecorder,
+  recordRun,
+  runTimeSteps,
+} from './run-record.ts';
 import { keepRunTime, type RunTime } from './run-times.ts';
 
 export interface RunProgressStepUpdate {
@@ -196,7 +202,9 @@ async function resolveProgressContext(
     ) {
       return null;
     }
-    const inherited = parseRunProgressEnvironment(environment[RUN_PROGRESS_ENVIRONMENT]);
+    const ambient = parseRunProgressEnvironment(environment[RUN_PROGRESS_ENVIRONMENT]);
+    /* The run around this program is kept in its own root, and its number names nothing in another one. */
+    const inherited = ambient?.root === input.progressRoot ? ambient : null;
     return {
       root: input.progressRoot,
       runId: inherited?.runId ?? null,
@@ -213,8 +221,8 @@ async function resolveProgressContext(
 }
 
 /**
- * The time of a plan that is the whole of a run, from its own record. The process that holds the place
- * of the run, or its name, keeps it once more with what only it knows.
+ * The time of a plan that is the whole of a run whose holder keeps nothing of it: a wait, or a process
+ * that is gone. A living holder keeps the run itself, with what only it knows.
  */
 function runTimeOf(
   state: NodeRunProgress,
@@ -230,6 +238,7 @@ function runTimeOf(
     label: state.label,
     project,
     cwd: state.cwd ?? null,
+    repository: null,
     kind: state.kind,
     status,
     actor,
@@ -599,13 +608,14 @@ function createRunProgressHandle(input: {
         await keepLastSuccess({ root, visibility }, state, report);
       try {
         /* A plan that is the whole of a named run stands with the other runs of that name. */
-        if (recorder === null)
-          await keepRunTime(
-            root,
-            runTimeOf(state, outcome, context.project ?? project, actor),
-            visibility,
-          );
-        else
+        if (recorder === null) {
+          // tolerates: a holder that cannot be read may keep nothing; a second line loses no run.
+          if (!(await isKeptByItsHolder(root, id).catch(() => false))) {
+            const run = runTimeOf(state, outcome, context.project ?? project, actor);
+            await keepRunTime(root, run, visibility);
+            await appendRunEnd(root, run, visibility);
+          }
+        } else
           await recorder.end(outcome, {
             startedAt: startedDate,
             finishedAt: finishedDate,
@@ -665,12 +675,17 @@ export async function openRunProgress(
   const processInstance: ProcessInstance = observedProcess.instance;
   const root = context.root;
   const visibility: RunProgressVisibility = input.visibility ?? context.visibility;
-  const claimsOuterId = context.parentId === null && context.runId !== null;
-  const id = claimsOuterId && context.runId !== null ? context.runId : randomUUID();
-  const parentId = claimsOuterId ? null : context.parentId;
+  /* A plan followed in a place is that run, also when the run was started inside another one. */
+  const claimsOuterId = context.runId !== null;
+  const id = context.runId ?? randomUUID();
+  const { parentId } = context;
   const project = input.project ?? context.project ?? null;
   const cwd = resolveRunProgressCwd(input.cwd);
-  const label = claimsOuterId && context.label !== null ? context.label : input.label;
+  /* One started inside another run goes by the name of its plan, which says more than the place does. */
+  const label =
+    claimsOuterId && parentId === null && context.label !== null
+      ? context.label
+      : input.label;
   const planDigest = computeRunPlanDigest(input.kind, input.steps);
 
   /* How long others took says nothing about the next wait: it is neither estimated from nor kept. */

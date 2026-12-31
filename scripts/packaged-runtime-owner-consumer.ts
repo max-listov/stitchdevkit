@@ -42,7 +42,7 @@ function launchdTarget(
 
 function ingressPayload(input: {
   service: string;
-  revision: string;
+  revision?: string;
   operation: string;
   payload: string;
 }): string {

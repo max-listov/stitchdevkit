@@ -25,12 +25,17 @@ export async function writeNodeSettings(
 
 /**
  * A node staged under `nodeRoot` that keeps a queue without a budget: `places` runs at once, by file
- * locks alone. Returns the folder of the queue.
+ * locks alone. The load of the real machine is not asked, or a busy one would hold back the runs of a
+ * test. Returns the folder of the queue.
  */
 export async function stageRunQueue(nodeRoot: string, places: number): Promise<string> {
   const queue = path.join(nodeRoot, 'run-queue');
   await mkdir(queue, { recursive: true });
   const { profileFile } = hostAppsPlatformPaths({ targetRoot: nodeRoot });
-  await writeNodeSettings(path.dirname(profileFile), { places, 'queue-folder': queue });
+  await writeNodeSettings(path.dirname(profileFile), {
+    places,
+    'queue-folder': queue,
+    'load-limit': 0,
+  });
   return queue;
 }

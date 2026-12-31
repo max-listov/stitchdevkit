@@ -5,7 +5,6 @@ import {
   type ConductedStage,
   type ConductedTransition,
   commandPublicationJournal,
-  conductedStagesFrom,
   conductPublication,
   type PublicationConductorJournal,
   publicationObserveArgv,
@@ -38,6 +37,7 @@ function publication(
     sha: SHA,
     tag: 'v1.2.3',
     stages,
+    publishStage: stages.includes('publish') ? 'publish' : (stages.at(-1) ?? ''),
     ciUrl: null,
     releaseUrl: null,
     ...overrides,
@@ -226,36 +226,6 @@ describe('a publication conducted stage by stage', () => {
     );
   });
 
-  test('a resumed run declares only the stages it will run', async () => {
-    const all = [stage('gate'), stage('tag'), stage('publish')];
-    const remaining = conductedStagesFrom(all, 'tag');
-    expect(remaining.map((entry) => entry.name)).toEqual(['tag', 'publish']);
-    const { journal, written } = recording();
-    await conductPublication({
-      publication: publication(remaining.map((entry) => entry.name)),
-      stages: remaining,
-      journal,
-      report: () => {},
-      clock: () => 0,
-    });
-    expect(
-      written.map(
-        (entry) => `${entry.stage}:${entry.state}:${entry.transitionKey ?? ''}`,
-      ),
-    ).toEqual([
-      'tag:running:',
-      'tag:running:stage-completed',
-      'publish:running:',
-      'publish:verified:',
-    ]);
-  });
-
-  test('resuming at a stage the run does not have is refused by name', () => {
-    expect(() => conductedStagesFrom([stage('gate'), stage('publish')], 'tag')).toThrow(
-      'unknown stage tag; stages are gate, publish',
-    );
-  });
-
   test('a declaration that does not match the stages is refused before anything runs', async () => {
     const ran: string[] = [];
     await expect(
@@ -269,7 +239,7 @@ describe('a publication conducted stage by stage', () => {
         journal: async () => null,
         report: () => {},
       }),
-    ).rejects.toThrow('a publication declares exactly the stages it runs');
+    ).rejects.toThrow('a publication declares every stage of its plan');
     expect(ran).toEqual([]);
   });
 

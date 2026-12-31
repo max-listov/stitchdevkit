@@ -35,7 +35,10 @@ type NodeCommandRunner = (args: string[], output?: NodeCommandOutput) => Promise
 // load-on-demand: each command loads its own module; importing all of them cost every start 0.35 s of CPU.
 const RUNNERS: Readonly<Record<NodeMulticallCommand, NodeCommandRunner>> = {
   devkit: async (args) =>
-    (await loadOnDemand(() => import('../../devkit-cli.ts'))).runDevkitCli({ args }),
+    (await loadOnDemand(() => import('../../devkit-cli.ts'))).runDevkitCli({
+      args,
+      ownsProcess: import.meta.main,
+    }),
   'node-workload-run': async (args) =>
     (
       await loadOnDemand(() => import('../../run/workload/launch-cli.ts'))

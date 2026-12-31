@@ -4,12 +4,12 @@ description: The schemas of built-in and records document data blocks, the check
 type: architecture
 status: active
 created: 2026-12-20 05:15 +04:00
-updated: 2026-12-29 01:06 +04:00
+updated: 2026-12-30 06:44 +04:00
 ---
 
 # Document data blocks
 
-Structured Markdown documents carry machine-readable fenced JSON blocks under the built-in block names and project-owned hyphenated record fences. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
+Structured Markdown documents carry machine-readable fenced blocks under the built-in block names and project-owned hyphenated record fences. All of them are JSON but one: `mockup` is a piece of HTML. `stitchdevkit/quality/document-blocks` is the single browser-safe TypeScript + Zod contract shared by viewers, renderers, document checkers and `devkit quality`.
 
 ## Export surface
 
@@ -26,13 +26,15 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 | `offers` | `OffersBlockSchema` | Comparable offers with brand registry, currency USD-equivalent check, HTTP(S) credential-free URLs, IANA time zone and freshness helpers (`offerFreshness`, `offerActionLabel`) |
 | `benchmark` | `TextBenchBlockSchema` | Text model benchmark table plus sidecar `TextBenchDetailsSchema` and `BenchArtifactFileSchema` |
 | `bench` | `BenchBlockSchema` | General multi-modality benchmark series (`BenchSeriesSchema`, variants, tasks, attempts, measurements, gaps and summary helpers) |
+| `mockup` | `MockupSchema` | A drawn interface, written in HTML: see [A mockup](#a-mockup) |
 | `<owner>-<name>` (non-`base-*`) | `readRecords` | Generic hyphenated JSON array of non-empty flat objects with scalar or scalar-array values |
 
 ## Strict parsing and Markdown checking
 
 - `DOCUMENT_BLOCK_SCHEMAS` maps each built-in fence name to its Zod schema (`DocumentBlockName`, `isKnownDocumentBlock`).
-- `readDocumentBlock(lang, code, extraSchemas?)` parses strict JSON, runs Zod validation and inspects the parsed output against raw input keys (`droppedFields`) so mistyped or unknown fields (such as `text` instead of `body`) always return `{ ok: false, kind: 'invalid' }` naming the dotted path. Retired `base-*` names return `{ ok: false, kind: 'unknown' }` naming the replacement without `base-`, with no fallback.
+- `readDocumentBlock(lang, code, extraSchemas?)` returns the text of a `mockup` as it was written. Of every other block it parses strict JSON, runs Zod validation and inspects the parsed output against raw input keys (`droppedFields`) so mistyped or unknown fields (such as `text` instead of `body`) always return `{ ok: false, kind: 'invalid' }` naming the dotted path. Retired `base-*` names return `{ ok: false, kind: 'unknown' }` naming the replacement without `base-`, with no fallback.
 - `checkDocumentBlocks(markdown, extraSchemas?)` walks CommonMark fenced code blocks (3+ backticks or tildes), skips nested fences inside longer outer example fences (4+ backticks/tildes), reports unclosed built-in/declared fences, refuses any retired `base-*` fence naming its replacement, and returns `{ line, lang, message }[]`.
+- A `question` fence is refused in a document. The block belongs to the answer of an agent: StitchMux draws it there with buttons and sends the choice back, and `stitchmux help asked` tells its format. In a document write the options as text or a table. A repository that declares a block of this name keeps it.
 - `exportDocumentBlockJsonSchemas(extraSchemas?)` emits plain JSON Schema objects generated from the Zod contracts.
 
 ## A chart
@@ -43,8 +45,7 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 |---|---|---|
 | `line` | Series over time or over ordered names, on one axis | 1–4 series, 2–400 points |
 | `columns` | A column for every point | 1 series, 2–60 points |
-| `bars` | Names compared by one number | 2–16 rows |
-| `parts` | What a whole is made of | 1–12 rows of 2–4 parts |
+| `bars` | Names compared by how much they have, and what that is made of | 2–16 rows, or one row of parts; 2–4 parts |
 
 ```json
 {
@@ -64,11 +65,58 @@ Structured Markdown documents carry machine-readable fenced JSON blocks under th
 - **A gap is not zero.** What was not measured is `null`, and `absent` says in a word what that means. Zero is a measured number. Negative numbers are refused.
 - **`scale: 'time'`** puts the points at their own time, not at even steps. All of them are written in one form, `YYYY-MM-DD` or `YYYY-MM-DD HH:MM[:SS] [+HH:MM]`, each later than the one before. `chartInstant` gives the instant of such a time, so a program that draws does not read it a second time; a time without an offset is UTC.
 - **`scale: 'names'`** puts the points evenly, in the given order.
-- **`bars` and `parts`** have `rows`: `{ name, value, note? }` for `bars`, and `{ name, values, note? }` with a value for each of `parts`.
-- **`look: 'cells'`** asks for cells that can be counted. In `bars` it needs the unit `%` and no value over 100.
+- **`bars`** has `rows` (`ChartRowSchema`), and each row has one of two: `value`, or `values` with a number for each of `parts`. Rows of both kinds stand in one chart. `parts` is written when a row has `values`, and only then. A part cannot be `null`: without it there is no whole.
+- **`look: 'cells'`** asks for cells that can be counted. Where every row has `value`, the cells are a share of a hundred: the unit is `%` and no value is over 100. Where every row has `values`, a cell is one unit. A chart with both is refused.
+- **The kind `parts`** of 0.337.0 showed the same as `bars` with `values`. `readDocumentBlock` returns such a block as `bars`, so an answer said earlier is still drawn. `checkDocumentBlocks`, and with it `devkit doc check`, refuses it in a document and says how to write it.
 - Two series, points, rows or parts of one name are refused, and so is a whole of zeros.
 
+```json
+{
+  "kind": "bars",
+  "title": "Memory of the programs",
+  "unit": "MB",
+  "source": { "from": "the process table of the build server", "at": "2026-01-14 12:00 +00:00" },
+  "parts": ["application", "services"],
+  "rows": [
+    { "name": "Editor", "values": [867, 2051] },
+    { "name": "Messenger", "value": 275 }
+  ]
+}
+```
+
 A tile of `metrics` may have a `chart` of its own, `{ kind, values, mark? }` (`MetricChartSchema`): the course of the number, without words. `mark` is the place of the value the tile names, counted from 0; without it that is the last one. `metrics` with such a tile must have a `source`, the same `{ from, at }`. A tile holds 120 values as `line`, 31 as `columns`, 6 as `bars` and 4 as `parts`.
+
+## A mockup
+
+`mockup` shows an interface that is not there yet: a window, a list, a menu. Its text is a piece of HTML, not JSON, with a style of its own if it needs one.
+
+````markdown
+```mockup
+<style>
+  .quay { padding: 12px; border-radius: 10px; background: #16324a; color: #fff }
+</style>
+<div class="quay">
+  <b>Lighthouse keeper</b>
+  <details><summary>Lamps on duty</summary><p>Two of three</p></details>
+</div>
+```
+````
+
+| Refused | Instead |
+|---|---|
+| `script`, attributes `on…`, addresses `javascript:` | `<details>` opens and closes without a script |
+| `iframe`, `frame`, `object`, `embed`, `applet` | Draw what the other page shows |
+| `form` | The fields without it |
+| `link`, `@import`, `meta`, `base` | The style in `<style>` |
+| Any address but `#name` of a part of the mockup and `data:image/…`, also in `url(…)` and `image-set(…)`; a link may only be `#name` | A picture the program knows by name is named in an attribute `data-…` |
+| `srcset` | One picture in `src` |
+| A length counted from the height of the window, such as `vh`, `dvh` or `vmin` | The height in `px`: the place of a mockup grows with what is in it, and such a height would grow without end |
+| A tag that is not closed, closes nothing or never ends | A mockup ends where its block ends, so the page around it stays whole. `li`, `p`, `td` and others that HTML lets end alone may stay open |
+| More than 65 536 characters (`MOCKUP_MAX_CHARACTERS`), or no element at all | Two mockups |
+
+The refusal names the line of the block and the reason, up to five of them: `cannot be drawn: line 2: <script> — a mockup runs no scripts: …`.
+
+**The check helps the author and is not the protection of the reader.** A program that draws a mockup shows text somebody else wrote. It keeps scripts and the network out itself, with a content security policy, and keeps the style of the mockup from the rest of the page.
 
 ## Blocks of a repository's own
 

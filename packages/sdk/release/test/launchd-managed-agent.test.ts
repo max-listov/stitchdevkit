@@ -30,8 +30,8 @@ import {
 import {
   inspectLaunchdAgent,
   launchdSnapshotToUnitSnapshot,
-  parsePsMetricsOutput,
   readLaunchdLogTail,
+  readLaunchdProcessMetrics,
   waitForLaunchdStartSettlement,
 } from '../src/supervisor/launchd-managed-inspect.ts';
 import {
@@ -49,6 +49,7 @@ import {
   LaunchdScheduleRefusal,
   translateSystemdScheduleToLaunchd,
 } from '../src/supervisor/launchd-schedule.ts';
+import type { ProcessRow } from '../src/system/process-table.ts';
 
 const tempRoot = temporaryRoots();
 const OwnershipSchema = z.strictObject({
@@ -586,7 +587,7 @@ describe('launchctl lifecycle, inspection, logs, ports, and host driver', () => 
     ).toBe(true);
   });
 
-  test('inspects running/exited/failed/spawn-failed/unloaded agents and parses ps metrics', async () => {
+  test('inspects running/exited/failed/spawn-failed/unloaded agents and what their processes take', async () => {
     const plistPath =
       '/Users/fixture-user/Library/LaunchAgents/com.stitchdevkit.dev.job.plist';
     const service = 'gui/501/com.stitchdevkit.dev.job';
@@ -701,18 +702,36 @@ describe('launchctl lifecycle, inspection, logs, ports, and host driver', () => 
       subState: 'dead',
     });
 
-    expect(parsePsMetricsOutput('Thu Dec 11 07:15:42 2026   0:01.23\n')).toEqual({
+    const NOTHING = { memoryCurrentBytes: null, startedAt: null, cpuUsageNSec: null };
+    const row = {
+      pid: 7,
+      parent: 1,
+      memoryBytes: 40,
+      cpuMs: 1_230,
+      runsMs: 5_000,
+      name: 'job',
+    };
+    const started = Date.parse('2026-12-11T07:15:42.987Z');
+    const table = new Map<number, ProcessRow>([
+      [7, { ...row, startedAt: started }],
+      [8, { ...row, pid: 8, parent: 7, memoryBytes: 2 }],
+      [9, { ...row, pid: 9, memoryBytes: null, cpuMs: null, runsMs: null }],
+    ]);
+    const metricsOf = (pid: number) => readLaunchdProcessMetrics(pid, async () => table);
+    expect(await metricsOf(7)).toEqual({
+      memoryCurrentBytes: 42,
       startedAt: '2026-12-11T07:15:42.000Z',
       cpuUsageNSec: 1_230_000_000,
     });
+    /* `ps` says only for how long it runs. */
+    const told = Date.parse((await metricsOf(8)).startedAt ?? '');
+    expect(Math.abs(Date.now() - 5_000 - told)).toBeLessThan(2_000);
+    expect([await metricsOf(9), await metricsOf(10)]).toEqual([NOTHING, NOTHING]);
     expect(
-      parsePsMetricsOutput('Thu Dec 11 07:15:42 2026   2-01:02:03.50\n').cpuUsageNSec,
-    ).toBe(176_523_500_000_000);
-    expect(parsePsMetricsOutput('')).toEqual({ startedAt: null, cpuUsageNSec: null });
-    expect(parsePsMetricsOutput('corrupted line')).toEqual({
-      startedAt: null,
-      cpuUsageNSec: null,
-    });
+      await readLaunchdProcessMetrics(7, async () => {
+        throw new Error('process-list-unavailable');
+      }),
+    ).toEqual(NOTHING);
   });
 
   test('reads bounded log tails, refuses log symlinks, and parses darwin lsof listening TCP ports', async () => {

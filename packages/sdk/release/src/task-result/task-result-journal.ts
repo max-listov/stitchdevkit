@@ -1,8 +1,8 @@
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseBacklogReference } from '../../../quality/src/backlog-reference.ts';
 import {
+  publishedTaskIdentities,
   type TaskResultBuildProof,
   type TaskResultPublicationPage,
   TaskResultPublicationPageSchema,
@@ -197,17 +197,10 @@ function resolvedPublishedWorkItems(
   };
   for (const item of releaseIntent.workItems.items) {
     if (item.snapshot.lifecycle !== 'resolved') continue;
-    if (z.uuid().safeParse(item.workItemId).success) {
-      push({ kind: 'work-item', id: item.workItemId });
-    }
-    if (item.locator !== undefined) {
-      const basename = path.posix.basename(item.locator);
-      const address = `${item.repositoryId}:${basename}`;
-      const ref = parseBacklogReference(address);
-      if (ref.ok && ref.reference.kind === 'foreign-task') {
-        push({ kind: 'task-address', address });
-      }
-    }
+    const { locator, repositoryId, workItemId } = item;
+    const file = locator === undefined ? null : path.posix.basename(locator);
+    for (const identity of publishedTaskIdentities({ repositoryId, workItemId, file }))
+      push(identity);
   }
   return collected;
 }

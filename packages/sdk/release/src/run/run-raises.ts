@@ -202,11 +202,14 @@ export function standsBehindRaised(
   return raises.lifted.length > 0 && !raises.lifted.some((entry) => entry.id === waitId);
 }
 
-/** The raises with one waiter raised, for as long as it waits, by the word it asks out of turn with. */
+/** Why one run goes first; without a source nobody's message asked for it, and a rule of the node did. */
+export type RaiseWord = Pick<RunRaise, 'source'> & Pick<OutOfTurnWord, 'words'>;
+
+/** The raises with one waiter raised, for as long as it waits, by the word it asks to go first with. */
 export function raisedByWord(
   raises: RunRaises,
   waiter: { waitId: string; label: string; waitingSince: string; waitSeconds: number },
-  word: OutOfTurnWord,
+  word: RaiseWord,
   actor: Actor | null,
 ): RunRaises {
   const until = Date.parse(waiter.waitingSince) + waiter.waitSeconds * 1_000;

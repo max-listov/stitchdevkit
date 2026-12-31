@@ -1,4 +1,6 @@
+import { createServiceOperationStream } from '../../node/service/service-operation-stream.ts';
 import { runtimeOwnerContract } from '../owner/owner-contract.ts';
+import { requireRuntimeOwnerDescriptorOperation } from '../owner/owner-refusal.ts';
 import type { OwnerTransport } from './owner-wire-transport.ts';
 
 export interface TargetLogOptions {
@@ -18,8 +20,34 @@ function pageOf(options: TargetLogOptions) {
   };
 }
 
+export interface TargetLogFollowOptions extends TargetLogOptions {
+  signal?: AbortSignal;
+  requestId?: string;
+}
+
 /** The output of an operation's action, of a declared target and of a sighted one. */
-export function ownerLogCalls({ callWithOutput }: OwnerTransport) {
+export function ownerLogCalls({ callWithOutput, post }: OwnerTransport) {
+  const follow = (
+    address: { definitionId: string; actionId: string } | { observationId: string },
+    stream: 'out' | 'err' | 'combined',
+    { signal, requestId, ...options }: TargetLogFollowOptions,
+  ) => {
+    const endpoint = runtimeOwnerContract.endpoints['target-logs-follow'];
+    const declared = requireRuntimeOwnerDescriptorOperation('target-logs-follow');
+    const payload = endpoint.input.parse({
+      requestId: requestId ?? crypto.randomUUID(),
+      ...address,
+      stream,
+      ...pageOf(options),
+    });
+    return createServiceOperationStream({
+      open: (opened) => post(declared.path, payload, opened),
+      item: endpoint.stream.item,
+      maxFrameBytes: endpoint.stream.maxFrameBytes,
+      ...(signal ? { signal } : {}),
+      name: 'runtime-owner-target-logs',
+    });
+  };
   return {
     logs: (
       operationId: string,
@@ -85,5 +113,26 @@ export function ownerLogCalls({ callWithOutput }: OwnerTransport) {
         { requestId, observationId, stream, ...pageOf(options) },
         runtimeOwnerContract.endpoints['target-logs'].output,
       ),
+    /**
+     * Be sent the pages of `targetLogs`, each when the target writes.
+     *
+     * The first frame comes at once, the newest page or what follows `after`, and carries the
+     * cursor also when it has no lines. A quiet log sends nothing more. `truncated` says the source
+     * was replaced and the frames go on from its new beginning; `observation-expired`,
+     * `unsupported` and `not-found` for a target with no log are last. The node ends the stream
+     * after ten minutes at most: open the next one with the last cursor.
+     */
+    followTargetLogs: (
+      definitionId: string,
+      actionId: string,
+      stream: 'out' | 'err' | 'combined',
+      options: TargetLogFollowOptions = {},
+    ) => follow({ definitionId, actionId }, stream, options),
+    /** The same, for a target addressed by its sighting; the sighting is asked only when the stream opens. */
+    followObservedTargetLogs: (
+      observationId: string,
+      stream: 'out' | 'err' | 'combined',
+      options: TargetLogFollowOptions = {},
+    ) => follow({ observationId }, stream, options),
   };
 }

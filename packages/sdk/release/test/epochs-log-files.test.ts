@@ -9,11 +9,11 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
+import { activeBaselineFile } from '../src/epochs/baseline-store.ts';
 import {
   type ExtraLogDeclaration,
   ExtraLogDeclarationSchema,
-} from '../src/epochs/baseline-contract.ts';
-import { activeBaselineFile } from '../src/epochs/baseline-store.ts';
+} from '../src/epochs/declaration-contract.ts';
 import { neverTouchReason } from '../src/epochs/log-file-safety.ts';
 import { collectLogInventory } from '../src/epochs/log-files.ts';
 import { executeReset, previewReset } from '../src/epochs/reset.ts';

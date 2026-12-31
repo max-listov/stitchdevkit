@@ -1,6 +1,6 @@
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import { releaseDeclarationOf } from '../app/app-module.ts';
-import { type AppTreeSnapshot, AppTreeSnapshotSchema } from '../app/app-tree.ts';
+import { type AppTreeSnapshot, AppTreeSnapshotSchema } from '../app/app-tree-snapshot.ts';
 import {
   bindEnvironmentOf,
   extractEnvironmentFlag,

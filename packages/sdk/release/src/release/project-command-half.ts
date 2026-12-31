@@ -5,7 +5,7 @@ import type {
   RepositoryReleaseProject,
 } from '../contract/project.ts';
 import type { DeploymentFactsRead } from '../deployment/node-facts.ts';
-import { ReleaseCommandSchema } from '../engine/schema-core.ts';
+import { ReleaseCommandSchema } from '../engine/release-command-name.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand } from '../runner/runner.ts';
 import { repositoryCommandOf } from '../runner/runner-repository-commands.ts';

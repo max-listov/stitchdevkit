@@ -298,6 +298,54 @@ describe('devkit CLI machine and workspace delegation', () => {
     expect(commandText(landDelegated, 'stdout', { trim: false })).toContain('prepare');
   }, 180_000);
 
+  test('a check that runs as the older DevKit of a project says so, and a command that DevKit lacks stays here', async () => {
+    const root = await tempRoot('devkit-older-project-');
+    const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);
+    const repo = path.join(root, 'repo');
+    const installed = path.join(repo, 'node_modules/stitchdevkit');
+    await mkdir(path.join(repo, 'docs'), { recursive: true });
+    await mkdir(installed, { recursive: true });
+    await writeFile(path.join(repo, 'package.json'), '{"name":"sample","private":true}');
+    await writeFile(path.join(repo, 'docs/note.md'), '# Note\n');
+    await writeFile(
+      path.join(installed, 'cli.js'),
+      "console.log(`project ${process.argv.slice(2).join(' ')}`);\n",
+    );
+    const ask = async (version: string, args: string[]) => {
+      await writeFile(
+        path.join(installed, 'package.json'),
+        JSON.stringify({ name: 'stitchdevkit', version, bin: { devkit: 'cli.js' } }),
+      );
+      const result = await runFiniteCommand({
+        argv: [compiledDevkit, ...args],
+        cwd: repo,
+        environment: env,
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: 1024 * 1024 } },
+        timeoutMs: 30_000,
+      });
+      return {
+        code: result.exitCode,
+        out: commandText(result, 'stdout', { trim: true }),
+        err: commandText(result, 'stderr', { trim: true }),
+      };
+    };
+    const check = ['quality', 'owner-leaks', '--json'];
+    const older = await ask('0.336.0', check);
+    /* The answer itself stays whole for a program that reads it. */
+    expect(older).toMatchObject({ code: 0, out: 'project quality owner-leaks --json' });
+    expect(older.err).toContain('runs as DevKit 0.336.0 of this project');
+    expect(older.err).toContain(`this machine has ${devkitVersion()}`);
+    for (const same of [devkitVersion(), `${devkitVersion()}-dev.s0123456789ab`])
+      expect(await ask(same, check)).toEqual({ code: 0, out: older.out, err: '' });
+
+    const doc = ['doc', 'check', 'docs/note.md'];
+    expect((await ask('0.336.0', doc)).out).toBe('project doc check docs/note.md');
+    const lacking = await ask('0.334.1', doc);
+    expect(lacking.code, lacking.err).toBe(0);
+    expect(lacking.out).toContain('doc check: 1 file(s) verified');
+  }, 180_000);
+
   test('compiled host devkit handles standalone doctor on a repo without installed stitchdevkit without crashing in $bunfs', async () => {
     const root = await tempRoot('devkit-compiled-standalone-doctor-');
     const { compiledDevkit, env } = await prepareCompiledHostDevkit(root);

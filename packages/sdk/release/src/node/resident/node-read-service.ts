@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createHandler } from 'stitchkit/server';
 import { consumerUpdateResidentIntegration } from '../../consumer-update/resident-integration.ts';
 import { type HostAppsProfile, readHostAppsProfile } from '../../host-apps/profile.ts';
+import { createLogSubscriptions } from '../../log-follow/subscriptions.ts';
 import { createInstalledRuntimeOwner } from '../../runtime/owner/installed-owner.ts';
 import type { RuntimeOwner } from '../../runtime/owner/owner.ts';
 import { RUNTIME_OWNER_DESCRIPTOR } from '../../runtime/owner/owner-descriptor.ts';
@@ -102,6 +103,10 @@ export async function startResidentNodeReadService(
   const socketOwnership = createResidentSocketOwnership();
   let profile: HostAppsProfile | null = null;
   let installedClose: (() => Promise<void>) | null = null;
+  let logSlice:
+    | Awaited<ReturnType<typeof installedNodeReadHandlers>>['logSlice']
+    | undefined;
+  let newsFailed: Promise<Error> = new Promise(() => {});
   let auditFile: string;
   let declaredAuditFile: string;
   if (input.handlers) {
@@ -123,6 +128,8 @@ export async function startResidentNodeReadService(
     handlers = installed.handlers;
     profile = installed.profile;
     installedClose = installed.close;
+    logSlice = installed.logSlice;
+    newsFailed = installed.newsFailed;
     auditFile =
       input.auditFile ?? path.join(profile.stateRoot, 'resident-read', 'audit.jsonl');
     declaredAuditFile =
@@ -146,11 +153,14 @@ export async function startResidentNodeReadService(
       git: (root, signal) => createWorktreeGit(root, signal),
       lifetimeMs: WORKTREE_OBSERVATION_CLOSE_MS,
     });
+  /* One bound for the node: the log of a target and the log of an application cost it the same. */
+  const logSubscriptions = createLogSubscriptions();
   const runtimeOwner =
     input.runtimeOwner ??
     (profile?.runtimeOwnerService
       ? await createInstalledRuntimeOwner({
           profile,
+          logSubscriptions,
           ...(input.profileFile ? { profileFile: input.profileFile } : {}),
           ...(input.devStandSystemdUnitDir !== undefined
             ? { devStandSystemdUnitDir: input.devStandSystemdUnitDir }
@@ -167,7 +177,12 @@ export async function startResidentNodeReadService(
   });
   const ownerHandler = createHandler({
     services: [
-      residentNodeObservationService({ processRequest, worktree }),
+      residentNodeObservationService({
+        processRequest,
+        worktree,
+        logs: logSubscriptions,
+        logSlice,
+      }),
       ...(runtimeOwner ? [runtimeOwnerService(runtimeOwner, runtimeAccess)] : []),
       ...(consumerUpdates.service ? [consumerUpdates.service] : []),
     ],
@@ -257,6 +272,7 @@ export async function startResidentNodeReadService(
   let wakeup: Awaited<ReturnType<typeof startNodeReleaseWakeup>> | null = null;
   const closeServices = async () => {
     lifetime.abort();
+    logSubscriptions.close();
     const results = await Promise.allSettled([
       Promise.resolve().then(() => wakeup?.close()),
       Promise.resolve().then(() => worktree.close()),
@@ -297,7 +313,7 @@ export async function startResidentNodeReadService(
     socketLost: wakeup
       ? Promise.race([
           socketOwnership.watch(),
-          wakeup.failed.then((error) => {
+          Promise.race([wakeup.failed, newsFailed]).then((error) => {
             console.error('node-release-wakeup-watch-failed:', error.message);
             return 'resident-required-socket-lost';
           }),

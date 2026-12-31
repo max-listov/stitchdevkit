@@ -12,6 +12,7 @@ import {
   DEVKIT_PRIVATE_NAMES_ENV,
   inspectOwnerLeaks,
   type OwnerLeakFinding,
+  type OwnerLeaksReport,
 } from './owner-leaks.ts';
 import {
   describePrivateNamesSources,
@@ -121,6 +122,7 @@ function formatOwnerLeakCleanSummary(input: {
   ownerHomePathEnabled: boolean;
   privatePatternCount: number;
   sources: readonly PrivateNamesSource[];
+  closedNeighbours: number;
   isOwnPrivate: boolean;
 }): string {
   const parts: string[] = [];
@@ -132,7 +134,23 @@ function formatOwnerLeakCleanSummary(input: {
   } else if (!input.isOwnPrivate) {
     parts.push('private-name dictionary not present on this machine');
   }
+  if (input.closedNeighbours > 0)
+    parts.push(
+      `${input.closedNeighbours} folder(s) beside the repository not searched for a dictionary: this account may not read them`,
+    );
   return parts.join('; ');
+}
+
+const UNREAD_SHOWN = 5;
+
+/** What the check did not read, or nothing when it read every file. */
+function formatUnread(unread: OwnerLeaksReport['unread']): string[] {
+  if (unread.length === 0) return [];
+  const shown = unread.slice(0, UNREAD_SHOWN).map(({ file, why }) => `${file} (${why})`);
+  const more = unread.length - shown.length;
+  return [
+    `ℹ️  not read: ${shown.join(', ')}${more > 0 ? ` and ${more} more, all in owner-leaks --json` : ''}`,
+  ];
 }
 
 export type PreparedOwnerLeaksCheck =
@@ -161,6 +179,7 @@ export async function prepareOwnerLeaksCheck(input: {
     input.effectivePolicy !== 'own-private' && !input.ownerHomePathDeferred;
   let privateNamesSources: PrivateNamesSource[] = [];
   let discoveryError: unknown = null;
+  let closedNeighbours = 0;
   try {
     privateNamesSources = await discoverPrivateNamesSources({
       root: input.context.cwd,
@@ -169,6 +188,9 @@ export async function prepareOwnerLeaksCheck(input: {
         ? {}
         : { explicitSource: explicitPrivateNames }),
       environment: input.context.environment ?? Bun.env,
+      onClosedNeighbour: () => {
+        closedNeighbours += 1;
+      },
     });
   } catch (error) {
     discoveryError = error;
@@ -211,11 +233,13 @@ export async function prepareOwnerLeaksCheck(input: {
               : { privateNamesFiles: privateNamesSources.map((s) => s.filePath) }),
             allowedRepositoryIds: allowedRepoIds,
           });
+          for (const line of formatUnread(report.unread)) inner.out(line);
           if (report.status === 'clean') {
             const summary = formatOwnerLeakCleanSummary({
               ownerHomePathEnabled: report.ownerHomePathEnabled,
               privatePatternCount: report.privatePatternCount,
               sources: privateNamesSources,
+              closedNeighbours,
               isOwnPrivate: input.effectivePolicy === 'own-private',
             });
             inner.out(
@@ -269,11 +293,15 @@ export const runOwnerLeaks: CliCommand = async (context) => {
   try {
     const explicitSource = resolveExplicitPrivateNamesSource(context);
     const passport = await readPassport(root);
+    let closedNeighbours = 0;
     const sources = await discoverPrivateNamesSources({
       root,
       passport,
       ...(explicitSource === undefined ? {} : { explicitSource }),
       environment: context.environment ?? Bun.env,
+      onClosedNeighbour: () => {
+        closedNeighbours += 1;
+      },
     });
     let scanRoots: string[] | undefined;
     if (context.paths.length === 0) {
@@ -298,11 +326,13 @@ export const runOwnerLeaks: CliCommand = async (context) => {
       context.out(JSON.stringify(report, null, 2));
       return report.status === 'clean' ? 0 : 1;
     }
+    for (const line of formatUnread(report.unread)) context.out(line);
     if (report.status === 'clean') {
       const summary = formatOwnerLeakCleanSummary({
         ownerHomePathEnabled: report.ownerHomePathEnabled,
         privatePatternCount: report.privatePatternCount,
         sources,
+        closedNeighbours,
         isOwnPrivate:
           passport !== null && declaredRepositoryPolicy(passport) === 'own-private',
       });

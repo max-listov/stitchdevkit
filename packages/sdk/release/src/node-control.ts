@@ -11,6 +11,7 @@ export {
   type RouteLogWriterReceipt,
   RouteLogWriterReceiptSchema,
 } from './contract/route-logging.ts';
+export { type RuntimeResource, RuntimeResourceSchema } from './contract/runtime-owner.ts';
 export {
   type ExternalOccupantTransitionOutcome,
   ExternalOccupantTransitionOutcomeSchema,

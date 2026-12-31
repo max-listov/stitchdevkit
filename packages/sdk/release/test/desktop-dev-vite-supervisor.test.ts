@@ -14,10 +14,10 @@ import {
   frozenTree,
   httpAnswers,
   httpProbeDevServer,
-  parseCpuTimeMs,
   parseProcessTreeCpu,
 } from '../src/desktop-dev/vite-probe.ts';
 import { startViteSupervisor } from '../src/desktop-dev/vite-supervisor.ts';
+import { parseCpuTimeMs } from '../src/system/ps-time.ts';
 
 const tempRoot = temporaryRoots();
 

@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseArgs } from 'node:util';
 import { nodeRunProgressRoot } from '../../release/src/run/run-history.ts';
-import type { ProcessEnvironment } from './cli-context.ts';
+import { stepRefusalOf } from '../../src/step-output.ts';
+import { describeShippable, judgeCheckList } from './check-list-release.ts';
+import { describeSettledList } from './check-list-settle.ts';
 import { documentPassportAt } from './document-passport.ts';
 import { declaredVocabulary } from './document-vocabulary.ts';
-import { describeKeptNumbers } from './live-numbers.ts';
 import { sessionKeyOf } from './participant-identity.ts';
 import {
   answerOf,
@@ -14,9 +14,23 @@ import {
   deliveredAnswer,
   describe,
   type TaskAnswer,
-  type TaskCommand,
 } from './task-answer.ts';
-import { describeSettled, settleTaskChecks } from './task-check-result.ts';
+import {
+  describeSettled,
+  settleCheckLists,
+  settleTaskChecks,
+} from './task-check-result.ts';
+import {
+  onlyTask,
+  owed,
+  parseTaskArguments,
+  TASK_USAGE,
+  type TaskArguments,
+  TaskUsageError,
+} from './task-cli-arguments.ts';
+import type { TaskCliIo, Told } from './task-cli-io.ts';
+import { batchList, describeChange, pairsOf, writtenOff } from './task-cli-written.ts';
+import { createTask } from './task-create.ts';
 import { taskDelivery } from './task-delivery.ts';
 import { endOpenDelivery } from './task-delivery-end.ts';
 import {
@@ -32,164 +46,20 @@ import {
   newTaskBacklog,
   projectTasks,
   taskHome,
+  writtenTask,
 } from './task-find.ts';
 import {
   changeTask,
-  createTask,
   type TaskChange,
   type TaskChanged,
   type TaskWriter,
   VOCABULARY_UNDECLARED,
 } from './task-move.ts';
+import { tasksWithPublications } from './task-published.ts';
 import { taskSigner } from './task-signer.ts';
+import { taskStepOutput } from './task-step.ts';
 import { namedTaskItems } from './task-text.ts';
 import { type TaskWaitingOn, TaskWaitingOnSchema } from './task-waiting-on.ts';
-
-const USAGE = [
-  'Usage: devkit task <command> [options]',
-  '',
-  '  new <name> --title <text> --description <text> --category <word> --priority <word>',
-  '                              write a task into inbox; its text from --text <file|-> (- is stdin)',
-  '      [--requested-by <who>] [--backlog <directory>]',
-  '  take <task> [--take-over]   take it into work; refused while another session does it',
-  '  hold <task> --for <who>:<what> [--until <moment>] | --after <task>...',
-  '                              put it off to planned; <who> is owner, session, event or task',
-  '  done <task>                 close it, its live numbers as words; refused with every item and step that is open',
-  '  freeze <task> --reason <text> --until <event or date>',
-  '                              put it into icebox',
-  '  tick <task> <item> <evidence> [<item> <evidence>]...',
-  '                              close items; <item> is p1, a2, o3 or words of one item',
-  '  check <task> --run <label> [--parts <a,b,…>] [--item <item>]... [--project <id>]',
-  '                              its code is written and waits for a run, or for these parts of it;',
-  '                              what the run says is written into the task when it ends',
-  '  settle [--run <label>]      write what ended runs say into the tasks that wait for them',
-  '  delivered [--from <file|->] [--all]',
-  '                              which closed tasks are not in what is installed; --from keeps what an',
-  '                              installer says of a build (task-delivery/v1)',
-  '  show <task>                 its stage, items with their names, and what it waits for',
-  '  list [--all]                the open tasks of this session, or of everybody',
-  '',
-  '  <task> is a file name, with or without .md, a part of it only one open task has, or a path.',
-  "  --as 'harness=…,model=…,address=…'  who signs, where the session does not say it; 'name=…' for a person",
-  '  --json                      the answer as devkit-task/v1',
-  '',
-  '  A command changes the folder, status, dates and journal together, or nothing. The Git index stays.',
-].join('\n');
-
-const OPTIONS = {
-  title: { type: 'string' },
-  description: { type: 'string' },
-  category: { type: 'string' },
-  priority: { type: 'string' },
-  text: { type: 'string' },
-  'requested-by': { type: 'string' },
-  backlog: { type: 'string' },
-  'take-over': { type: 'boolean' },
-  for: { type: 'string', multiple: true },
-  after: { type: 'string', multiple: true },
-  until: { type: 'string' },
-  reason: { type: 'string' },
-  run: { type: 'string' },
-  parts: { type: 'string' },
-  item: { type: 'string', multiple: true },
-  project: { type: 'string' },
-  from: { type: 'string' },
-  all: { type: 'boolean' },
-  as: { type: 'string' },
-  json: { type: 'boolean' },
-  help: { type: 'boolean' },
-} as const;
-type OptionName = keyof typeof OPTIONS;
-const REPEATED: ReadonlySet<string> = new Set(['for', 'after', 'item']);
-
-/** What each command takes beside `--as` and `--json`; another option is refused, never passed over. */
-const TAKES: Readonly<Record<TaskCommand, readonly OptionName[]>> = {
-  new: [
-    'title',
-    'description',
-    'category',
-    'priority',
-    'text',
-    'requested-by',
-    'backlog',
-  ],
-  take: ['take-over'],
-  hold: ['for', 'after', 'until'],
-  done: [],
-  freeze: ['reason', 'until'],
-  tick: [],
-  check: ['run', 'parts', 'item', 'project'],
-  settle: ['run'],
-  delivered: ['from', 'all'],
-  show: [],
-  list: ['all'],
-};
-
-export interface TaskCliIo {
-  readonly cwd: string;
-  readonly environment: ProcessEnvironment;
-  readonly out: (line: string) => void;
-  readonly err: (line: string) => void;
-  /** The text of `--text -`; the input of the process by default. */
-  readonly readInput?: () => Promise<string>;
-  /** Where the records of runs are; the node's own by default. */
-  readonly progressRoot?: string;
-}
-
-class TaskUsageError extends Error {}
-
-function parse(argv: readonly string[]) {
-  let parsed: ReturnType<typeof read>;
-  function read() {
-    return parseArgs({
-      args: [...argv],
-      options: OPTIONS,
-      allowPositionals: true,
-      tokens: true,
-    });
-  }
-  try {
-    parsed = read();
-  } catch (error) {
-    throw new TaskUsageError(error instanceof Error ? error.message : String(error));
-  }
-  /* The parser keeps the last of a repeated option and says nothing of the others. */
-  const once = new Set<string>();
-  for (const token of parsed.tokens) {
-    if (token.kind !== 'option' || REPEATED.has(token.name)) continue;
-    if (once.has(token.name)) throw new TaskUsageError(`--${token.name} stands twice`);
-    once.add(token.name);
-  }
-  const [word, ...rest] = parsed.positionals;
-  const command = DevkitTaskOutputSchema.shape.command.safeParse(word);
-  if (!command.success)
-    throw new TaskUsageError(
-      word === undefined ? 'no command' : `unknown command: ${word}`,
-    );
-  for (const given of Object.keys(parsed.values))
-    if (!['as', 'json', 'help', ...TAKES[command.data]].includes(given))
-      throw new TaskUsageError(`devkit task ${command.data} takes no --${given}`);
-  return { command: command.data, rest, values: parsed.values };
-}
-type Parsed = ReturnType<typeof parse>;
-
-function owed(
-  values: Parsed['values'],
-  name: 'title' | 'description' | 'category' | 'priority' | 'reason' | 'until' | 'run',
-) {
-  const value = values[name]?.trim();
-  if (!value) throw new TaskUsageError(`--${name} is required`);
-  return value;
-}
-
-function onlyTask({ command, rest }: Parsed): string {
-  const [task] = rest;
-  if (task === undefined || (command !== 'tick' && rest.length > 1))
-    throw new TaskUsageError(
-      `devkit task ${command} takes one ${command === 'new' ? 'name' : 'task'}`,
-    );
-  return task;
-}
 
 function waitOf(said: string, until: string | undefined): TaskWaitingOn {
   const at = said.indexOf(':');
@@ -205,7 +75,11 @@ function waitOf(said: string, until: string | undefined): TaskWaitingOn {
   return wait.data;
 }
 
-async function changeOf(parsed: Parsed, cwd: string, of: FoundTask): Promise<TaskChange> {
+async function changeOf(
+  parsed: TaskArguments,
+  cwd: string,
+  of: FoundTask,
+): Promise<TaskChange> {
   const { command, rest, values } = parsed;
   if (command === 'take') return { kind: 'take', takeOver: values['take-over'] === true };
   if (command === 'hold') {
@@ -239,14 +113,12 @@ async function changeOf(parsed: Parsed, cwd: string, of: FoundTask): Promise<Tas
       until: owed(values, 'until'),
     };
   if (command === 'tick') {
-    const pairs = rest.slice(1);
-    if (pairs.length === 0 || pairs.length % 2 !== 0)
+    const pairs = pairsOf(rest);
+    if (pairs.length === 0)
       throw new TaskUsageError('devkit task tick takes <item> <evidence> pairs');
     return {
       kind: 'tick',
-      ticks: pairs.flatMap((item, index) =>
-        index % 2 === 0 ? [{ item, evidence: pairs[index + 1] ?? '' }] : [],
-      ),
+      ticks: pairs.map(([item, evidence]) => ({ item, evidence })),
     };
   }
   if (command === 'check') {
@@ -262,13 +134,7 @@ async function changeOf(parsed: Parsed, cwd: string, of: FoundTask): Promise<Tas
   return { kind: 'done' };
 }
 
-interface Told {
-  readonly answers: TaskAnswer[];
-  readonly lines: string[];
-  readonly more?: Pick<DevkitTaskOutput, 'settled' | 'installed' | 'liveNumbers'>;
-}
-
-async function settle(parsed: Parsed, io: TaskCliIo): Promise<Told> {
+async function settle(parsed: TaskArguments, io: TaskCliIo): Promise<Told> {
   if (parsed.rest.length > 0)
     throw new TaskUsageError('devkit task settle takes no task');
   const { run } = parsed.values;
@@ -278,17 +144,43 @@ async function settle(parsed: Parsed, io: TaskCliIo): Promise<Told> {
     environment: io.environment,
     ...(run === undefined ? {} : { label: run }),
   });
+  const lists = await settleCheckLists({
+    cwd: io.cwd,
+    progressRoot: io.progressRoot ?? (await nodeRunProgressRoot()),
+    environment: io.environment,
+    ...(run === undefined ? {} : { label: run }),
+  });
   return {
     answers: [],
     lines:
-      settled.length === 0
+      settled.length + lists.length === 0
         ? ['no task waits for a run']
-        : settled.flatMap(describeSettled),
-    more: { settled: settled.map((task) => ({ ...task, said: [...task.said] })) },
+        : [...settled.flatMap(describeSettled), ...lists.flatMap(describeSettledList)],
+    more: {
+      settled: settled.map((task) => ({ ...task, said: [...task.said] })),
+      lists: lists.map((list) => ({ ...list, returned: [...list.returned] })),
+    },
   };
 }
 
-async function delivered(parsed: Parsed, io: TaskCliIo): Promise<Told> {
+/** Whether the common list lets the tree of this directory out. */
+async function shippable(parsed: TaskArguments, io: TaskCliIo): Promise<Told> {
+  const [asked, ...more] = parsed.rest;
+  if (more.length > 0) throw new TaskUsageError('devkit task shippable takes one list');
+  const list = await findTask(io.cwd, asked ?? (await batchList(io)));
+  const answer = await judgeCheckList(list, {
+    tree: io.cwd,
+    progressRoot: io.progressRoot ?? (await nodeRunProgressRoot()),
+  });
+  return {
+    answers: [answerOf(list.card, list.absolute)],
+    lines: describeShippable(answer),
+    more: { shippable: answer },
+    waits: !answer.isShippable,
+  };
+}
+
+async function delivered(parsed: TaskArguments, io: TaskCliIo): Promise<Told> {
   if (parsed.rest.length > 0)
     throw new TaskUsageError('devkit task delivered takes no task');
   const { from, all } = parsed.values;
@@ -339,19 +231,31 @@ async function delivered(parsed: Parsed, io: TaskCliIo): Promise<Told> {
   return { answers, lines, more: { installed } };
 }
 
-function describeChange(
-  command: TaskCommand,
-  changed: TaskChanged,
-  cwd: string,
-): string[] {
-  const where = path.relative(cwd, changed.file);
-  const moved =
-    changed.from === changed.stage ? changed.stage : `${changed.from} → ${changed.stage}`;
-  return [
-    `${command === 'new' ? 'new in inbox' : moved}: ${where.startsWith('../../..') ? changed.file : where} · ${changed.at}`,
-    ...changed.dropped.map(({ who, what }) => `  no longer waits for ${who}: ${what}`),
-    ...(changed.numbers === null ? [] : [`  ${describeKeptNumbers(changed.numbers)}`]),
-  ];
+/** Whether what tasks need published is: of one task, or of every open one of the project. */
+async function published(parsed: TaskArguments, io: TaskCliIo): Promise<Told> {
+  const [asked, ...more] = parsed.rest;
+  if (more.length > 0) throw new TaskUsageError('devkit task published takes one task');
+  const tasks =
+    asked === undefined
+      ? (await projectTasks(io.cwd, ['in-progress', 'planned', 'inbox'])).filter(
+          isOpenTask,
+        )
+      : [await findTask(io.cwd, asked)];
+  const answers = await tasksWithPublications(tasks, io.readReleases);
+  return {
+    answers,
+    lines:
+      answers.length === 0
+        ? [
+            asked === undefined
+              ? 'no open task names a publication'
+              : 'it names no publication',
+          ]
+        : answers.flatMap(describe),
+    waits: answers.some((answer) =>
+      answer.published?.some(({ state }) => state !== 'published'),
+    ),
+  };
 }
 
 async function textOf(
@@ -363,10 +267,12 @@ async function textOf(
   return readFile(path.resolve(io.cwd, file), 'utf8');
 }
 
-async function run(parsed: Parsed, io: TaskCliIo): Promise<Told> {
+async function run(parsed: TaskArguments, io: TaskCliIo): Promise<Told> {
   const { command, values } = parsed;
   if (command === 'settle') return settle(parsed, io);
+  if (command === 'shippable') return shippable(parsed, io);
   if (command === 'delivered') return delivered(parsed, io);
+  if (command === 'published') return published(parsed, io);
   if (command === 'list') {
     if (parsed.rest.length > 0)
       throw new TaskUsageError('devkit task list takes no task');
@@ -397,6 +303,7 @@ async function run(parsed: Parsed, io: TaskCliIo): Promise<Told> {
   const asked = onlyTask(parsed);
   if (command === 'show') {
     const { card, absolute, root } = await findTask(io.cwd, asked);
+    io.onStepOutput?.(taskStepOutput(card, absolute));
     const vocabulary = declaredVocabulary(
       (await documentPassportAt(absolute))?.passport.rules?.vocabulary,
     );
@@ -430,7 +337,12 @@ async function run(parsed: Parsed, io: TaskCliIo): Promise<Told> {
     };
     return { answers: [answer], lines: describe(answer) };
   }
+  if (command === 'written') return writtenOff(parsed, io, asked);
   const found = command === 'new' ? null : await findTask(io.cwd, asked);
+  if (found !== null)
+    io.onStepOutput?.(
+      taskStepOutput(found.card, found.absolute, { from: found.card.stage }),
+    );
   const change = found === null ? null : await changeOf(parsed, io.cwd, found);
   const draft =
     found === null
@@ -461,8 +373,18 @@ async function run(parsed: Parsed, io: TaskCliIo): Promise<Told> {
   } else {
     throw new Error('unreachable: a command writes a new task or changes a found one');
   }
-  const after = await findTask(io.cwd, changed.file);
+  const after =
+    command === 'new'
+      ? await writtenTask(changed.file)
+      : await findTask(io.cwd, changed.file);
   const answer = answerOf(after.card, after.absolute);
+  io.onStepOutput?.(
+    taskStepOutput(after.card, after.absolute, {
+      from: command === 'new' ? null : changed.from,
+      to: changed.stage,
+      ticked: changed.ticked,
+    }),
+  );
   return {
     answers: [answer],
     lines: [
@@ -476,18 +398,18 @@ async function run(parsed: Parsed, io: TaskCliIo): Promise<Told> {
   };
 }
 
-/** `devkit task`: exit 0 done, 1 refused and nothing changed, 2 the command was not understood. */
+/** `devkit task`: exit 0 done, 1 refused and nothing changed, or something not published, 2 the command was not understood. */
 export async function runTaskCli(
   argv: readonly string[],
   io: TaskCliIo,
 ): Promise<number> {
   if (argv.length === 0 || argv.includes('--help')) {
-    (argv.length === 0 ? io.err : io.out)(USAGE);
+    (argv.length === 0 ? io.err : io.out)(TASK_USAGE);
     return argv.length === 0 ? 2 : 0;
   }
   try {
-    const parsed = parse(argv);
-    const { answers, lines, more } = await run(parsed, io);
+    const parsed = parseTaskArguments(argv);
+    const { answers, lines, more, waits } = await run(parsed, io);
     if (parsed.values.json)
       io.out(
         JSON.stringify(
@@ -500,11 +422,12 @@ export async function runTaskCli(
         ),
       );
     else for (const line of lines) io.out(line);
-    return 0;
+    return waits === true ? 1 : 0;
   } catch (error) {
     io.err(error instanceof Error ? error.message : String(error));
+    io.onStepRefusal?.(stepRefusalOf(error));
     if (!(error instanceof TaskUsageError)) return 1;
-    io.err(USAGE);
+    io.err(TASK_USAGE);
     return 2;
   }
 }

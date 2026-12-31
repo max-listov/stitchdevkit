@@ -32,25 +32,6 @@ export const DevkitSetupOutputSchema = z.strictObject({
 });
 export type DevkitSetupOutput = z.infer<typeof DevkitSetupOutputSchema>;
 
-export const DEVKIT_SETUP_USAGE = [
-  'Usage: devkit setup [options]',
-  '',
-  'Perform the complete first release of a project in one command:',
-  '  1. bind        bind environment to a node (if not already bound)',
-  '  2. address     give the site its names on the node, with a certificate (tls.owner node-issued)',
-  '  3. first-host  provision runtime/state roots, bare repository, and registries',
-  '  4. env         install or verify the deployment environment file (mode 0600)',
-  '  5. deploy      run target gates, build, activate, and verify (with productRelease, run `devkit verify --gate .` first)',
-  '',
-  'Options:',
-  '  --node <ssh-alias>   Node alias to bind when no binding exists yet',
-  '  --local              Run first release locally on this node (defaults node alias to "local")',
-  '  --env-file <file>    Install environment keys from a dotenv file (mode 0600, values never printed)',
-  '  --dirty              Allow deploying an uncommitted working tree',
-  '  -e <env>             Target deployment environment (default: production)',
-  '  --json               Print structured JSON (devkit-setup/v1)',
-].join('\n');
-
 interface ParsedSetupArgs {
   readonly help: boolean;
   readonly node?: string;

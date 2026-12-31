@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod';
 import { ActorSchema, knownActor } from '../../../src/actor.ts';
 import {
@@ -5,8 +6,10 @@ import {
   ReleaseMigrationsAuditSchema,
   ReleaseTimingBreakdownSchema,
 } from '../../../src/release-observability.ts';
-import { GitShaSchema } from '../../../src/wire-primitives.ts';
+import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import { codedMessage } from '../cli/coded-message.ts';
 import type { ObservationJournalRecord } from '../node/observation/observation-event-input.ts';
+import { ReleaseLiveLogReferenceSchema } from '../node/read/read-cursors.ts';
 import { summarizePublicationTiming } from '../publication/stage-timing.ts';
 import {
   NodeReleaseAvailabilitySchema,
@@ -61,7 +64,11 @@ const DeclarationSchema = z.object({
   workItems: optional(
     z.object({
       items: z.array(
-        z.object({ repositoryId: z.string().min(1), workItemId: z.string().min(1) }),
+        z.object({
+          repositoryId: z.string().min(1),
+          workItemId: z.string().min(1),
+          locator: optional(z.string().min(1)),
+        }),
       ),
     }),
   ),
@@ -107,7 +114,10 @@ const PayloadSchema = z.object({
   migrations: optional(ReleaseMigrationsAuditSchema),
   timing: optional(ReleaseTimingBreakdownSchema),
   plannedStages: optional(z.array(z.string().min(1))),
+  liveLogReference: optional(ReleaseLiveLogReferenceSchema),
   cwd: optional(z.string().min(1).max(4096)),
+  publishedAt: optional(UtcInstantSchema),
+  pausedBefore: optional(z.string().min(1)),
   repository: optional(z.string().min(1).max(256)),
   evidence: optional(EvidenceSchema),
 });
@@ -121,15 +131,23 @@ export const RecordedAttemptSchema = z.object({
 });
 export type RecordedAttempt = z.infer<typeof RecordedAttemptSchema>;
 
-const UNFINISHED: ReadonlySet<NodeReleaseOutcome> = new Set(['running', 'not-launched']);
+const UNFINISHED: ReadonlySet<NodeReleaseOutcome> = new Set([
+  'running',
+  'not-launched',
+  'unknown',
+]);
 const SUCCESSFUL: ReadonlySet<NodeReleaseOutcome> = new Set([
   'verified',
   'rehearsed',
   'no-op',
 ]);
 
+/** Whether the release has said its last word. */
+export const isEndedRelease = (outcome: NodeReleaseOutcome): boolean =>
+  !UNFINISHED.has(outcome);
+
 /** The outcomes whose reason is asked for. */
-const isFailedRelease = (outcome: NodeReleaseOutcome): boolean =>
+export const isFailedRelease = (outcome: NodeReleaseOutcome): boolean =>
   !UNFINISHED.has(outcome) && !SUCCESSFUL.has(outcome);
 
 function outcomeOf(
@@ -190,7 +208,7 @@ function measuredStages(
 function reasonOf(payload: Payload, attempt: RecordedAttempt | null): string | null {
   const failure = payload.operatorOutcome?.failure;
   if (attempt?.failureDetail) return attempt.failureDetail;
-  if (failure) return `${failure.code}: ${failure.message}`;
+  if (failure) return codedMessage(failure);
   if (payload.detail) return payload.detail;
   if (payload.abandonment)
     return `its process was gone; it was last known to be alive at ${payload.abandonment.lastTrustworthyAt}`;
@@ -241,9 +259,10 @@ function textsOf(
     purpose: purpose?.text ?? previous?.purpose ?? null,
     contents: contents ?? previous?.contents ?? [],
     workItems:
-      workItems?.items.map(({ repositoryId, workItemId }) => ({
+      workItems?.items.map(({ repositoryId, workItemId, locator }) => ({
         repositoryId,
         workItemId,
+        ...(locator === null ? {} : { file: path.posix.basename(locator) }),
       })) ??
       previous?.workItems ??
       [],
@@ -260,6 +279,14 @@ function releaseUrlFromEvidence(evidence: Payload['evidence']): string | null {
   }
   return normalizeConfirmedReleaseUrl(evidence.release);
 }
+
+/** The commits of a release, when somebody looked for them. */
+const commitsOf = (
+  release: NodeReleaseRecord | null,
+): Pick<NodeReleaseRecord, 'commitCount' | 'commits'> => ({
+  ...(release?.commitCount === undefined ? {} : { commitCount: release.commitCount }),
+  ...(release?.commits === undefined ? {} : { commits: release.commits }),
+});
 
 /** Additional verified context resolved alongside a journal event (for example from a checkout passport). */
 export interface FoldReleaseContext {
@@ -293,8 +320,12 @@ export function fillInRelease(
     migrations: own.migrations ?? handed.migrations,
     recovery: own.recovery ?? handed.recovery,
     commitSubject: own.commitSubject ?? handed.commitSubject,
+    ...commitsOf(own.commitCount === undefined ? handed : own),
     ...(own.cwd !== undefined || handed.cwd !== undefined
       ? { cwd: own.cwd ?? handed.cwd ?? null }
+      : {}),
+    ...(own.publishedAt !== undefined || handed.publishedAt !== undefined
+      ? { publishedAt: own.publishedAt ?? handed.publishedAt ?? null }
       : {}),
     ...(own.repository !== undefined || handed.repository !== undefined
       ? { repository: own.repository ?? handed.repository ?? null }
@@ -424,7 +455,13 @@ export function foldReleaseEvent(
         ? (previous?.recovery ?? null)
         : { state: payload.recovery, reasons: payload.recoveryReasons ?? [] },
     commitSubject: previous?.commitSubject ?? null,
+    ...commitsOf(previous),
     cwd: payload.cwd ?? previous?.cwd ?? null,
+    publishedAt: payload.publishedAt ?? previous?.publishedAt ?? null,
+    pausedBefore: payload.pausedBefore,
+    liveLog: UNFINISHED.has(outcome)
+      ? (payload.liveLogReference ?? previous?.liveLog ?? null)
+      : null,
     repository: links.repository,
     releaseUrl: links.releaseUrl,
     ...texts,

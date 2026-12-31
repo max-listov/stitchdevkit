@@ -4,7 +4,7 @@ description: The grammar of a reference between tasks, one checker with a repair
 type: architecture
 status: active
 created: 2026-09-01
-updated: 2026-12-28 23:13 +04:00
+updated: 2026-12-30 04:47 +04:00
 ---
 
 # Backlog reference contract
@@ -463,12 +463,10 @@ version cannot reclaim the folder of a killed writer: it refuses after a minute,
 these fields, and the validator rejects a leak already written. The model and the title are not inferred from the address.
 The schema checks the shape, but the source of the exact model is the runtime of the calling session.
 
-A native task handoff carries the UUIDs `workItemId` and `handoffId` in the frontmatter.
-`handoffReferenceOf` validates this pair; `replyTarget(participants, reference)` returns
-`status: 'native-handoff'` and the exact IDs. `reply-to` prints the structured JSON of this variant;
-an ordinary addressed route keeps the TSV `address<TAB>role`. A chat title does not turn into a
-technical address. An incomplete/invalid pair does not exempt a handover address from the check.
-The presence of the pair proves the shape of a recorded route, not the existence of a remote work item.
+`replyTarget(participants)` and `devkit quality reply-to <task>` answer the `address` of the entry that hands the
+task over, printed as `address<TAB>role`. A chat title does not turn into an address. A closed task whose handover
+has none is named and not refused: its result has been sent. The number of a task is its `id`
+([document-id.md](document-id.md)); `workItemId` and `handoffId`, which closed tasks still carry, are read by nothing.
 
 In a declared `pipeline` with a numeric `order >= 0`, the field `depends-on: —` explicitly records
 an independent stage and is kept. Empty ordinary references and an empty `related` are still
@@ -600,6 +598,9 @@ The declaration adds to what the suite asks of every task; an entry that repeats
 An optional non-empty `reason` explains its threshold or scope in the text and JSON report.
 An empty list does not turn off the shared requirements.
 
+Sections of the text are declared the same way, `requiredSections: [{ section, since, basis?, stages? }]`, and asked of live
+tasks alone ([passport.md](passport.md#rulesrequiredsections--the-sections-a-live-task-must-have-from-a-threshold)).
+
 `completed` on a closed task is also a declaration, not a built-in rule: `{ field: completed, since, shape: timestamp, stages: [done] }`
 refuses on `done/` without the field or with a date lacking an hour and a zone. Evidence under `[x]` (the `done`/`verified` fields)
 requires `rules.taskBodySince`; without the declaration both checks are silent, and the report prints the applied threshold.
@@ -652,6 +653,7 @@ The core speaks in canonical keys; the words come from the vocabulary the passpo
 | `moved`, `rejected` | outcome lines without a tick |
 | `slice`, `audit`, `epochSummary`, `epochReleases` | epoch journal headings |
 | `placeholders`, `transferStopWords`, `absentModel` | placeholder words, stop words of a transfer condition, "model unknown" phrases |
+| `researchItem` | `task`, `before` and `after` under an item of a research ([document-status.md](./document-status.md#what-was-taken-from-a-research)) |
 
 - **Ready vocabularies are data**, `packages/sdk/quality/src/locales/en.ts`, `zh.ts` and `ru.ts`, read by
   `stitchdevkit/quality/backlog/browser` (`documentVocabulary(declaration)`). A label is a string or a

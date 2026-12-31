@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createServiceIngress } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { createHandler } from 'stitchkit/server';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { HostAppsProfileSchema } from '../src/host-apps/profile.ts';

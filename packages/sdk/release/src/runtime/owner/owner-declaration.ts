@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
+import { LOG_FOLLOW_STREAM_LIMITS } from '../../log-follow/policy.ts';
 import { DevStandIdSchema } from '../../node/dev-stands/contract.ts';
 import {
   WireCallerSchema,
@@ -86,6 +87,7 @@ export function runtimeOwnerDeclaration(input: {
       responseBytes: RUNTIME_OWNER_MAX_RESPONSE_BYTES,
       timeoutMs: RUNTIME_OWNER_TIMEOUT_MS,
     },
+    streamLimits: LOG_FOLLOW_STREAM_LIMITS,
     /*
      * StitchWire grants one declared operation at a time. The richer scope and
      * exact target set stay in the owner profile and are checked again after

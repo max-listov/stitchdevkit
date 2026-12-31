@@ -5,6 +5,15 @@ import {
 } from 'stitchkit/contract';
 import { z } from 'zod';
 import {
+  HostAppsLogCursorSchema,
+  HostAppsLogSliceSchema,
+} from '../../host-apps/contract-events.ts';
+import {
+  LOG_FOLLOW_HEARTBEAT_MS,
+  LOG_FOLLOW_LIFETIME_MS,
+  LOG_FOLLOW_MAX_FRAME_BYTES,
+} from '../../log-follow/policy.ts';
+import {
   NODE_RELEASE_HISTORY_READ,
   NodeReleaseHistoryReadInputSchema,
 } from '../../release-history/contract.ts';
@@ -137,6 +146,16 @@ const WorktreeObserveInputSchema = z.strictObject({
   witnesses: z.array(z.string().min(1).max(512)).max(16).default([]),
 });
 
+/** One log to be told of: an application by its selector, and where the reader stopped. */
+const HostAppsLogFollowInputSchema = z.strictObject({
+  requestId: z.uuid(),
+  target: z.string().min(1).max(384),
+  /** Lines in one frame; the first frame of a reading without a cursor has the newest of them. */
+  lines: z.number().int().min(1).max(1_000).default(200),
+  cursor: HostAppsLogCursorSchema.optional(),
+});
+export const HOST_APPS_LOG_FOLLOW = 'host-apps-log-follow';
+
 type NodeObservationScope = 'node-observation';
 const { defineContract } = createContractFactory<NodeObservationScope>().configure({
   toolExposure: { default: ['HTTP'] },
@@ -170,6 +189,18 @@ type ObservationEndpoints = {
   [NODE_TARGET_LOG_READ]: ReadEndpoint<typeof NodeTargetLogReadWireInputSchema>;
   [NODE_ROUTE_LOGS_READ]: ReadEndpoint<typeof NodeRouteLogsReadWireInputSchema>;
   [NODE_RELEASE_HISTORY_READ]: ReadEndpoint<typeof NodeReleaseHistoryReadWireInputSchema>;
+  [HOST_APPS_LOG_FOLLOW]: EndpointDef & {
+    method: 'POST';
+    effect: 'read';
+    input: typeof HostAppsLogFollowInputSchema;
+    stream: {
+      item: typeof HostAppsLogSliceSchema;
+      format: 'sse';
+      lifetimeMs: number;
+      heartbeatMs: number;
+      maxFrameBytes: number;
+    };
+  };
   'worktree-observe': EndpointDef & {
     method: 'POST';
     effect: 'read';
@@ -322,6 +353,22 @@ export const nodeObservationContract: ScopedContractDef<
         lifetimeMs: WORKTREE_OBSERVATION_LIFETIME_MS,
         heartbeatMs: WORKTREE_OBSERVATION_HEARTBEAT_MS,
         maxFrameBytes: WORKTREE_OBSERVATION_MAX_FRAME_BYTES,
+      },
+      maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
+      timeout: NODE_OBSERVATION_TIMEOUT_MS,
+    },
+    [HOST_APPS_LOG_FOLLOW]: {
+      method: 'POST',
+      effect: 'read',
+      path: '/host-apps-log-follow',
+      desc: 'Subscribe to the log of one managed application: a slice when it writes, nothing while it is quiet',
+      input: HostAppsLogFollowInputSchema,
+      stream: {
+        item: HostAppsLogSliceSchema,
+        format: 'sse',
+        lifetimeMs: LOG_FOLLOW_LIFETIME_MS,
+        heartbeatMs: LOG_FOLLOW_HEARTBEAT_MS,
+        maxFrameBytes: LOG_FOLLOW_MAX_FRAME_BYTES,
       },
       maxJsonBodyBytes: NODE_OBSERVATION_MAX_REQUEST_BYTES,
       timeout: NODE_OBSERVATION_TIMEOUT_MS,

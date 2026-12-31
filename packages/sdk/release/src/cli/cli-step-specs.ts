@@ -1,37 +1,12 @@
 import path from 'node:path';
-import type { CliStepOptions } from 'stitchkit/cli';
 import { z } from 'zod';
 import { parseArguments } from '../../../quality/src/cli-arguments.ts';
 import { parsePackagePreviewArgs } from '../../../src/package-preview-cli.ts';
 import { parseHistoryArguments } from '../node/run-history-cli.ts';
 import { parseRunArguments } from '../node/run-place-args.ts';
 import { parseQueueInvocation } from '../node/run-queue-cli.ts';
-
-export interface DevkitStepSpec {
-  readonly operation: string;
-  readonly effect?:
-    | CliStepOptions['effect']
-    | ((input: Readonly<Record<string, unknown>>) => CliStepOptions['effect']);
-  readonly shown: NonNullable<CliStepOptions['shown']>;
-  readonly schemas: {
-    readonly input: z.ZodType;
-    readonly output: z.ZodType;
-  };
-  readonly readInput: (rest: readonly string[], cwd: string) => Record<string, unknown>;
-}
-
-/** The input by the command's own parser; a line it refuses is told by the command, and the step has none. */
-function readOr(
-  refused: Record<string, unknown>,
-  read: () => Record<string, unknown>,
-): Record<string, unknown> {
-  try {
-    return read();
-  } catch {
-    // tolerates: the command reads the same line next and answers its refusal itself.
-    return refused;
-  }
-}
+import { type DevkitStepSpec, readOr } from './cli-step-spec.ts';
+import { DOCUMENT_STEP_SPECS } from './document-step-specs.ts';
 
 const RunInputSchema = z.strictObject({
   label: z.string().optional(),
@@ -127,6 +102,10 @@ const ProcessListOutputSchema = z.strictObject({
 const RELEASE_HISTORY_STEPS = {
   list: { name: 'List releases', effect: 'read' },
   show: { name: 'Read a release', effect: 'read' },
+  upcoming: { name: 'What waits for a release', effect: 'read' },
+  note: { name: 'Say why a release failed', effect: 'write' },
+  take: { name: 'Read other machines', effect: 'write' },
+  settle: { name: 'Ask how releases ended', effect: 'write' },
   accept: { name: 'Take in releases', effect: 'write' },
 } as const;
 
@@ -269,6 +248,10 @@ export const DEVKIT_STEP_SPECS = {
   'release-history': releaseHistoryStep('release-history', 'list'),
   'release-history list': releaseHistoryStep('release-history list', 'list'),
   'release-history show': releaseHistoryStep('release-history show', 'show'),
+  'release-history upcoming': releaseHistoryStep('release-history upcoming', 'upcoming'),
+  'release-history note': releaseHistoryStep('release-history note', 'note'),
+  'release-history take': releaseHistoryStep('release-history take', 'take'),
+  'release-history settle': releaseHistoryStep('release-history settle', 'settle'),
   'release-history accept': releaseHistoryStep('release-history accept', 'accept'),
   'quality stamp': {
     operation: 'quality stamp',
@@ -368,6 +351,7 @@ export const DEVKIT_STEP_SPECS = {
         };
       }),
   },
+  ...DOCUMENT_STEP_SPECS,
   'process list': {
     operation: 'process list',
     effect: 'read',

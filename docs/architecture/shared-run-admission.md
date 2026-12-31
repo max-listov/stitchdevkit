@@ -4,7 +4,7 @@ description: One node slot, workload lifetime and enforcement envelope for all c
 type: architecture
 status: active
 created: 2026-10-01 22:54 +07:00
-updated: 2026-12-29 03:39 +04:00
+updated: 2027-01-01 02:51 +04:00
 ---
 
 # Shared admission of resource-bounded runs
@@ -256,16 +256,18 @@ devkit run --label app-build --kind build --steps types,screens --task app:card-
 
 | Option | What it says |
 |---|---|
-| `--task <reference>` | a task the run is for. It stands once for each of up to 20; the same one twice is one |
+| `--task <reference>` | a task the run is for. It stands once for each, however many there are; the same one twice is one |
 | `--steps <a,b,…>` | the parts of the run by name. Nothing counts them, and the exit code is the command's own |
 | `--progress-steps <a,b,…>` | the same names, for a command whose lines count them ([below](#steps-of-one-long-program)) |
 | `--plan <file>` | the names are those of its steps |
 
-`readNodeQueue()` gives a waiter and a holder `task`, the first one, and `moreTasks`, the others; `steps`,
+`readNodeQueue()` gives a waiter and a holder `task`, the first one, and `moreTasks`, all the others; `steps`,
 the first 64 names in their order, and `moreSteps`, how many follow them. All but `task` are absent when
 there is nothing to say: the parts of `--progress-total` are counts, not names. The words lie in
 `run-places/description-<id>.json` (`run-description/v1`), a file that older DevKit versions on the node do
 not open, and go with the run when it leaves. The run history keeps `task` and `moreTasks`.
+A row that `devkit queue` prints names four tasks and how many more there are. A DevKit before 0.338 reads at most 20
+tasks of a run and answers `queue-unreadable` or `registry-unreadable` for more.
 
 A request that comes while the run still waits joins it:
 
@@ -336,6 +338,210 @@ same node continue reading `run-admissions/v2` and `run-queue/v1` without unknow
   A program that asks for the lock again and again is not blocked, so on Linux it is named without a
   time. On macOS the other processes are asked once in ten seconds: a holder that came in the last
   seconds before the run is not known to be first, and that wait is not counted.
+
+### A light run takes the place of its resource
+
+The places are counted so that the work of the runs fits the processors. A run that looks at a screen, a
+phone or a virtual machine mostly waits for it. The resource it names with `--needs` lets one run work at a
+time already, so a light run takes that place and no ordinary one (`run/resource-place.ts`).
+
+**Which run is light.** One whose finished runs took no more than one processor on average: most of the last
+10 of its command, or of its label while no run of the command was measured and the label has at least 3.
+A failed run counts, one stopped from outside or over within 10 seconds does not. No option says it. A build
+that needs a compiler for itself takes several processors, so it waits for an ordinary place as before.
+
+**Which run never is.** One of `--kind build`, and one started with `--heavy`. The flag is for work done by a process
+the run cannot be measured with, such as a service that was there before it. Such a run takes no
+[place for short runs](#short-runs-do-not-wait-for-long-ones) either.
+
+**Whose turn it is:**
+
+- Nobody waits behind a light run for an ordinary place, and it waits behind nobody who needs another resource.
+- Light runs take a free resource in the order of the line.
+- A run that needs the resource and an ordinary place is passed by light ones, because the resource would stand
+  idle meanwhile. It goes first once it was raised, once its delivery goes first, or once it has waited half an hour.
+
+It stops no stand for memory, and on a node with budgets it is counted at what it needs, as a short run is.
+`devkit queue` says `in the place of its resource` of a holder and `light: takes the place of its resource` of
+a waiting run, and does not count it among the held places. In JSON, in the node snapshot and in the history
+that is `resourcePlace`.
+
+What is measured is the CPU time of the run and of the processes it started. On macOS `launchd` starts the virtual
+machines and simulators, so they are not below the run that called for them, and they are counted with it
+(`system/launchd-guests.ts`):
+
+- The run called for one when `simctl`, `xcodebuild`, `tart`, `vfkit`, `lume` or `limactl` was seen among its processes.
+  They are looked at once a second.
+- Everything in such a guest counts. Of one that ran before the run only what it takes from then on does, and its
+  memory does not.
+- Two runs that called for guests of one kind at once are both counted with all of them, because the process table does
+  not say which works for whom. A run measured too high waits for an ordinary place, one measured too low overloads the
+  machine.
+
+An app or another service the system starts for a run is not in it, so such a run can load the machine more than its
+history says. The load of the whole machine is asked for that reason too, `--memory-mb` names the memory it needs, and
+`--heavy` keeps it out of the place of its resource.
+
+An older DevKit counts a light run as one more holder of an ordinary place, so its run refuses a place that is free.
+That place goes to the next run in the line meanwhile. Once the older run has waited half an hour, the others wait for it.
+
+### A run is not started behind a check known to fail
+
+`--unless-failed <label>` refuses the run at once, before the line, when the last run of that check on these very files
+failed (`node/known-failure.ts`). A long suite that begins behind a red type check ends red as well, and the whole line
+has waited for it:
+
+```bash
+devkit run --label types --kind quality -- bun run typecheck
+devkit run --label suite --kind acceptance --unless-failed types -- bun run test:e2e
+```
+
+The refusal is `run-check-known-failed` with code 75, and says when the check failed and at which step. The flag may stand
+several times, and may name the label of the run itself: then a red suite is not run again until a file changed.
+
+- **The same files** are equal `revision.tree` of the run history: every file Git does not ignore, committed or not.
+- **Only what is known refuses.** Files that nobody checked, a check that was stopped, a check of another checkout and a
+  directory outside Git let the run go on.
+- **A check that was red for another reason**, such as a busy port, is run again; its next pass lifts the refusal.
+- The check is asked once, as the run is started. One that fails while the run waits does not take it out of the line.
+
+### A check started again replaces the one that waits
+
+A session that starts its check again while the first one still waits has one of them in the line
+(`run/run-supersede.ts`). The later one takes the place and the waiting time of the earlier one, which ends with code 75
+and `run-superseded`, naming the PID of the run whose result to read. No check is lost: a run that waits has read no source
+yet, so the later one reads what the earlier one would have.
+
+Two runs are the same check when all of this is equal: the session or person that started them, the label, the project, the
+directory, the command, `--needs`, `--delivery` and the environment (without `_`, `SHLVL` and `OLDPWD`). Where one of the first ones
+is not known, nothing is replaced. These stay as well:
+
+- a run that works already;
+- a run raised by its own name;
+- a run of an earlier DevKit;
+- a gate or a script that takes its place through the package, because it names no command.
+
+### No run starts on an overloaded machine
+
+While other runs of the queue work, one more starts only when the machine has room for it:
+
+| What is asked | When the run waits |
+|---|---|
+| the processors | the load average of the last minute, or the load of the last seconds, is at or over the setting `load-limit` for each processor, 4 unless set |
+| the last start | another run started less than 15 seconds ago, so the load does not show it yet |
+| the swap | as much of it is used as the setting `swap-limit` says, in gigabytes, and the machine still writes to it; not asked unless set |
+| the room for compressed memory, on a Mac | 40% of it is taken, until it is below 30%; from 60% [nobody starts](#the-newest-run-is-stopped-before-the-mac-is) |
+| the memory, on a node without budgets | what the run needs is not free beside what the others were promised: what `--memory-mb` names, or a quarter more than the most its last passed runs were measured at (the failed ones count while none that passed was measured), or a sixteenth of the machine's memory until one of them was measured |
+
+On a node with budgets the memory is judged [by the budgets](#a-projects-heavy-run-one-command).
+
+- **It holds for every place**, ordinary, short or of a resource. A run that starts
+  [out of turn](#start-a-run-out-of-turn) is not asked, except for the room for compressed memory at 60%.
+- **It never stops the queue.** Work outside the queue may load a machine all day, so a run that is next starts
+  when no other run works, unless the room for compressed memory is at 60%. The ordinary places and those of the
+  resources then take turns by the wait.
+- **The refusal** is `run-admission-machine-busy` with the numbers, their limits and the settings. A run that waits
+  outlasts it, `--no-wait` ends with code 75.
+- **A run that works is left alone**, however far the machine is over its limits. Only a Mac at 60% of its room for
+  compressed memory [stops the newest one](#the-newest-run-is-stopped-before-the-mac-is).
+- **`devkit queue`** says the same under the number of places while runs wait, and `readNodeQueue()` has it as
+  `machine: { status: 'overloaded' | 'unmeasured', detail }`. The field is omitted when the machine has room or nobody
+  waits. A reader is shown the swap by a measurement up to five seconds old, one for all readings of a process, because on a
+  Mac each one starts `sysctl`. A place is given by what is measured then.
+- **A run whose memory is not free is passed.** The runs that fit go before it for half an hour from its first refusal
+  for memory (`run/memory-turn.ts`), and it has its turn as soon as the memory is there. After that no other run starts,
+  in whatever place, until the ones that work have ended and it starts. A run that was raised, or whose
+  [delivery goes first](#a-delivery-goes-first), is not passed at all. A run out of turn starts before it.
+- **The number is explained.** The refusal says what the run needs, what is free and where the number is from: the option,
+  or which of its last runs was measured at the most, and when. A run that has to wait for its turn first hears it as the
+  wait begins. When the number is wrong, name another one with `--memory-mb`. `devkit queue` shows the memory such a run waits for and until when the others pass it, and
+  `readNodeQueue()` has it as `waitsForMemory: { bytes, since, until }`.
+- **Memory promised to one run is not free for the next.** A run takes minutes to reach what it needs. What the runs that
+  work were let in by and do not hold yet is taken off the free memory (`run/promised-memory.ts`), and the refusal names
+  it. So two runs that do not fit together do not start one after the other. A run of an earlier DevKit did not say what
+  it needs and is not counted.
+- **What could not be measured holds nobody back.** The run says it once and goes on, because a busy machine is the one
+  that answers late. It is never read as 0.
+- **Runs start one by one.** Free places used to go to every waiting run in the same half second, all of them judged by
+  one reading of a load that had none of them in it. Now the next run beside others starts at least 15 seconds after the
+  last one, in an ordinary place or in that of a resource, and is judged by the load as it is then. The refusal is
+  `run-admission-start-gap`; it names the run that has just started and the seconds that are left, and a run that waits
+  outlasts it. It is asked last, so whatever else holds the run back is said instead. So nothing starts in the same second as a delivery or a virtual machine. A run in a place kept for
+  [short runs](#short-runs-do-not-wait-for-long-ones), a run out of turn and a run that is alone are not held.
+- **The load of the last seconds** is worked out from two readings of the average, 15 to 60 seconds apart
+  (`run/recent-load.ts`, kept in `run-places/load.json` of the queue). The average forgets by a known rule, so what a
+  machine that is filling up runs now is seen a minute before the average says it: a virtual machine or a simulator
+  that starts slowly holds the next run back by what it really asks for, and nobody has to declare its weight. Without
+  an earlier reading only the average is asked. With `load-limit` 0 there is neither this nor the gap.
+- **A short peak passes.** The load is an average, and a run that waits asks anew every five seconds. The
+  settings are read then too, so a limit that is raised or lifted works for the runs that wait already.
+- **Swap that is only full holds nobody back.** The pages of programs that sleep stay there for hours after the memory is
+  free again. From `swap-limit` on the run looks whether the machine still writes to swap, at least 100 pages a second
+  since its last look, or over one second at the first.
+- **Who makes the load** is named after the numbers: the three busiest pieces of
+  [heavy work outside the queue](#heavy-work-outside-the-queue-is-seen-and-refused), measured for a second and at most once a
+  minute, on a node that declares `outside-queue`. The load average counts that work, so the queue waits for it. DevKit does
+  not lower its priority: it belongs to a session that did not ask for that.
+- **Why 4.** A load of one for each processor is an ordinary hour of a machine people work on, and a limit there
+  would leave the queue with one place. With `load-limit` 0 the load is not asked. A machine that runs virtual machines
+  and simulators needs a lower one: each of them is one run in the queue and starts hundreds of processes at once.
+- **Why no swap limit unless set.** Pages of programs that sleep stay in swap for days after the peak that moved them
+  there, so how much is too much depends on the machine. Set it above what the machine holds at rest.
+
+### A run on a Mac has a limit too
+
+A run in a scope is held to its memory by the kernel. macOS has no such scope, and `taskpolicy -m` holds one process and
+not what it starts. With the setting `run-memory-limit` DevKit weighs the whole tree of a run once a second
+(`node/run-memory-guard.ts`) and ends all of it when it holds more gigabytes than that, or than its `--memory-mb` when
+that is more:
+
+```text
+run-memory-exceeded: the run was stopped, because its processes held 36.3 GiB and may hold 24.0 GiB (the setting run-memory-limit, or --memory-mb when it names more); the largest was swift-frontend, PID 4242, with 12.1 GiB
+```
+
+- The run ends as a stopped command does, usually with code 137. This line tells it from a test that failed.
+- What counts is the footprint, which Activity Monitor shows as well. macOS compresses memory, and a Swift build that
+  held 9.4 GB had 4.7 GB resident.
+- A virtual machine or a simulator is not in it. `launchd` starts it, and which of two runs it works for is not known.
+- A run may grow for up to a second before it is stopped.
+- Without the setting no run is stopped, and neither is one on a machine that does not queue its runs (`places`).
+
+### The newest run is stopped before the Mac is
+
+macOS compresses memory before it writes it to swap, and keeps it in segments whose number has a limit. At the limit
+the kernel stops the whole machine (`100% of segments limit (BAD)`), while the free memory and the swap still look
+ordinary. DevKit reads how much of that room is taken: `vm.compressor.segment.total` of `vm.compressor.segment.limit`,
+without root (`system/compressor-segments.ts`).
+
+| Taken | What happens |
+|---|---|
+| from 40% | a new run waits while another one works |
+| below 30% | new runs start again |
+| from 60% | nobody starts, the only run and one out of turn included, and the newest run is stopped |
+
+- **Why two figures for the wait.** The share falls slowly after the work that raised it. At one figure the runs would
+  start and wait by turns. What holds is kept for all runs in `run-places/compressor.json` of the queue.
+- **Who is stopped.** The newest run that holds a place, whatever place that is. Each run looks once a second
+  (`node/run-compressor-guard.ts`) and stops only itself, so its own output says why. The next one is stopped only when
+  the share is still at 60% ten seconds later. A newer run of an earlier DevKit, which does not look, is passed over
+  after the same time.
+- **How it ends.** Everything the run started is ended, usually with code 137, and this line says it:
+
+  ```text
+  run-compressed-memory-exhausted: the run was stopped, because it is the newest one and the machine is about to run out of compressed memory: 60.4% of the room for compressed memory is taken, and at 100% macOS stops; from 60.0% no run starts and the newest one is stopped. Its work did not fail: start it again when the machine has room
+  ```
+
+  The history keeps it as `aborted`, not as `failed`: it says nothing of the files it ran on.
+- **What is kept.** The run history has `compressedMemory` with the share as the run got its place, the most while it
+  worked, and `stoppedAt` when it was stopped. The record of a run that goes on is written anew every five seconds, so
+  after a crash of the machine a recent one is usually there.
+- **`devkit queue`** shows the share whether anybody waits or not, and `readNodeQueue()` has it as
+  `compressor: { status: 'measured', share, starts }`. `starts` is `any`, `beside-none` or `none`. A reader is shown a
+  reading up to five seconds old.
+- **Without the figure** nothing changes: on Linux, and on a Mac whose kernel does not say it, the queue shows that
+  there is no measure (`status: 'absent'`). One that could not be read is `unmeasured`, is said once and holds nobody.
+- **What it does not do.** Work outside the queue is left alone, and it can fill that room by itself. The queue only
+  does not add to it.
 
 ### Built-in `bun test` file sharding (`--shards <N|auto>`)
 
@@ -469,10 +675,11 @@ Step names must be unique; either every step declares `wave` in non-decreasing o
   on the first step failure (recording cancelled siblings as `'skipped'`), waits for all in-flight
   processes to settle before finishing `run-progress/v1`, and returns the first failing step's
   exit code;
-- on Linux nodes with a granted scope wrapper, a plan containing a parallel wave materializes its
+- on Linux nodes with a granted scope wrapper, a plan of more than one step materializes its
   JSON to a `0600` scratch file (`withRunScratch(..., { handleSignals: false })`) and re-enters
-  `devkit run` once inside the scope via `buildScopeReentryArgv` so all concurrent steps share the
-  single scope unit;
+  `devkit run` once inside the scope via `buildScopeReentryArgv` so all steps share the
+  single scope unit, its memory limit and its time limit. A step never opens the unit again: systemd refuses
+  the name of a unit that ended until it has forgotten it;
 - `devkit run --plan` forwards `--task` into admission and wraps non-`--observe-only` runs in
   `watchOutsideQueue()`.
 
@@ -607,13 +814,15 @@ one only during the first half hour of its wait.
 
 - It is asked for when no ordinary place is to be had: all are held, or the free one is another run's.
 - The setting `short-places` is their number, 1 unless set. With 0 short runs wait in turn like the others.
+- A run that keeps the processors busy takes none (`heavyShortRun`, `node/known-run.ts`): one whose last 10 measured runs
+  took 1.5 processors or more on average (the setting `short-place-cores`, 0 asks nothing), or more than one when it names a
+  resource with `--needs`. The place is one more than the machine was given, and a third compiler there slows the
+  two runs beside it. Such a run keeps its turn before the long ones, and its refusal says why it waits.
 - A run that outlasts 3 minutes there is a long one from then on. It is counted as a holder of an ordinary place,
   so the next free one is not given away, and the short runs have their place again once the machine is back to
   its number of runs. `devkit queue` counts it among the held places, says `counted as a long one` of it, and
   takes it into the time it gives the waiting runs.
-- It starts when what it needs is free: what `--memory-mb` names, or a quarter more than the most its last runs were
-  measured at, or a sixteenth of the machine's memory until one of them was measured. A short run that waits says
-  which of these it waits for.
+- It starts when [the machine has room for it](#no-run-starts-on-an-overloaded-machine), and says what it waits for.
 - On a node with budgets that need is what it is counted at beside the promises of the holders (`promisedBudget`,
   `node/known-run.ts`), in an ordinary place too, so a stand is stopped only when the need itself does not fit. In
   the short place no stand is stopped at all. The limit of its scope stays the whole budget: a run that needs more
@@ -632,7 +841,8 @@ run places: 2 of 2 held
 
 A run that goes as a long one says why, so nobody has to guess what keeps a check of a minute among them.
 
-The usual time is the median of the last 20 passed runs of the command, or of the label while the command is new.
+The usual time is the median of the last 20 passed runs of the command, or of the label in this repository while the
+command is new.
 The start is counted from those times; it is left out where a run nobody knows the length of stands in between.
 `readNodeQueue()` gives `usualMs` of each holder and waiter, `short`, `whyLong`, `expectedWaitMs` and `earlierDevkit` of each
 waiter and `shortPlaces` of the node; the node snapshot carries the same.
@@ -715,7 +925,7 @@ it:
 
 | Free space | What goes |
 |---|---|
-| three times `free-disk` or more | `.next/dev` and `.next/diagnostics` of stopped stands, not written for a day |
+| three times `free-disk` or more | what Next.js left in stopped stands, not written for a day ([dev-stands.md](./dev-stands.md#what-nextjs-left-in-a-stopped-stand)) |
 | under three times `free-disk` | the same directories, not written for 30 minutes |
 | under `free-disk`, where runs are refused | also the oldest entries of the declared build directories, within their quota too, until twice `free-disk` is free |
 
@@ -760,6 +970,46 @@ node's place through its `gates` stage, which is `bun run gates`: the place is h
 and the stages handed to the gate account are told the place they are in (`DEVKIT_NODE_RUN` across the
 gate account's empty environment) and take no second one.
 
+### One session starts the runs of a batch
+
+Several sessions write in one repository, and each of them used to check the whole of it. In 13 hours
+the sessions of one such repository started 540 runs with a place, and one of the 540 was started by the session that
+led the work. While a batch is open, one session starts what takes a place:
+
+```bash
+devkit batch open --stop-at 2026-01-31T18:00:00+02:00 --open-to-all types --list check-everything
+devkit batch check --until 2026-01-31T21:00:00+02:00   # the common checks begin
+devkit batch show
+devkit batch close
+```
+
+- **Its lead** is the session that opened it, or `--lead <address>`. Helpers a session starts run under its address and
+  count as it. A person in a terminal is let through.
+- **Any other session** is refused before it enters the line, with `run-batch-lead-only`. The repository decides and not
+  the folder, so a copy of the tree is refused too. A run that waited already leaves the line. A run without a place goes
+  as always, and so does a label given with `--open-to-all`.
+- **A second run of the same label** is refused while the first one waits (`run-batch-same-run-waits`): that one
+  reads the sources when it starts.
+- **`--stop-at`** is when writing stops. It is shown, and changes nothing by itself.
+- **After `devkit batch check`** the runs of the batch go first. Heavy runs of other projects wait and are told for what
+  and until when (`run-batch-checks`). A run or project a person [put first](#put-a-project-or-one-run-first-for-a-time), a
+  run out of turn and a [short one](#short-runs-do-not-wait-for-long-ones) do not wait. The others go on 10 minutes
+  after the last run of the batch, until its next one.
+- **Who may change it:** its lead or a person. Another session names the message of the person with `--source`.
+
+The batches lie in `run-batches.json` of the queue and are answered as `batches` by `devkit queue --json`. A file that
+cannot be read refuses the run by name and is never taken for «no batch».
+
+What an agent starts without a place is asked for by the program it works in. `devkit run guard` reads the
+hook of Claude Code for a command of the shell (`PreToolUse`) and refuses a bare `tsc` or `tsgo`, with exit code 2, in a
+tree that has `scripts/typecheck.ts`; it names that command:
+
+```json
+{ "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "devkit run guard" }] }] } }
+```
+
+The checks a task still owes go into [one list](./task-cards.md#one-list-of-checks-for-a-batch).
+
 ### Heavy work outside the queue is seen and refused
 
 The queue counts what entered it. Work started beside it takes the same cores, and a run in the queue
@@ -793,6 +1043,9 @@ A build is judged by the CPU it asked for: while the load average is above the n
 module keeps one or two cores busy, so `100` is a useful threshold there.
 A Gradle or Kotlin daemon belongs to no build's process tree, because an earlier build started it: its work
 is the queue's while every Gradle client that asks holds a run place, and is named otherwise.
+On a Mac the table is asked of the kernel in the same process: `libproc` for the tree, the time and the footprint, `KERN_PROCARGS2`
+for the command lines. macOS shows neither the time nor the arguments of another account to anybody but root, so a
+reading that meets a program of another account that may be a build is taken from `ps`, which runs as root.
 
 Every entry names its `project` (the passport of the directory the work runs in) and that `directory`, or
 `null`. Three places say what was found:
@@ -800,7 +1053,8 @@ Every entry names its `project` (the passport of the directory the work runs in)
 - `bun run status`: the line `outside the queue`, red while something is named;
 - `apps doctor --json`: `outsideQueue` (`measured` with its entries, `not-declared` with what is `missing`, or `unreadable`
   with the reason); the doctor is `degraded` while an entry is named;
-- `devkit run`: it measures window after window while its command runs and, at the end, prints
+- `devkit run`: it measures a window as its command starts and then one in six, because a window reads every process of the
+  machine, and at the end prints
   `→ outside the queue while this ran, heavy work held no run place:` with each cgroup at its
   busiest. A run inside another run's place leaves it to the outer one. When no window could be read it
   prints why instead; the run itself is not failed by it.
@@ -881,7 +1135,12 @@ first refusal the run waits out and is removed on any outcome of the wait. The l
 of admission: a free place goes to the first living waiter
 ([the order](#short-runs-do-not-wait-for-long-ones)), and any other run, a newcomer included, is refused as
 `run-admission-queued` naming who is first, however free the place is. So a run that waited an hour
-is not passed by one that asked a second before its next poll.
+is not passed by one that asked a second before it asks again.
+
+A waiting run asks again as soon as the holders or the line change: it watches both files, and whoever leaves a place
+writes them. It also asks every five seconds, because half of what it waits for announces nothing: memory, disk and
+load of the node, a place whose holder was killed, and a lock another program holds. That ask is also how the
+[sleepers](#a-waiting-run-sleeps-without-its-program) know that somebody is awake.
 
 ```json
 {
@@ -924,7 +1183,8 @@ A display reads the whole line as one answer, `readNodeQueue()` from
 `stitchdevkit/release/run-observation`: `ok` with the holders (each carrying its admission `id`,
 `project`, `scope`, typed `kind`, boundary-verified `launchedBy`, `task`, `initiator` and structured
 `actor`) and the waiters by `position`
-(each carrying its planned `scope` once chosen, or `null` before then, typed `kind`,
+(each carrying the `id` [it will have in its place](#a-program-is-told-that-a-run-has-ended), its planned
+`scope` once chosen, or `null` before then, typed `kind`,
 `launchedBy`, `task`, `initiator` and `actor`), `unmanaged` for a node with no run policy, `unavailable` with the reason and
 diagnostic `detail` (naming the unreadable file path and failing field) — never an empty line in
 its place (`NodeQueueSnapshotSchema`). Every admitted run
@@ -947,6 +1207,31 @@ caller's boundary proves the environment claim (`STITCHKIT_WORK_ORIGIN` verified
 `checkWorkMembership`, or session multiplexer variables inside `<launcher>-session-<id>.scope`);
 unproven variables are never recorded. Active, orphaned, and returning stand pauses plus recent
 pause history are read through `readNodeMemoryPauses()` from `stitchdevkit/release/run-observation`.
+
+### A waiting run sleeps without its program
+
+A run that waits needs almost nothing of what `devkit run` has loaded. When its turn is not near, its process
+replaces its program by a bare Bun that holds 3 to 4 MB in place of about 57 MB, and replaces it by `devkit run`
+again when the turn comes near. For whoever started it nothing happens: the PID, the output, the exit code, the
+time it waits and the step it is shown as stay the same.
+
+- **Who sleeps.** The process of a `devkit run` that has asked twice from the line, is not among the next ones and
+  sees another run that asks. The next ones stay awake: the first for each kind of place, and everything that may
+  pass it. A run started out of turn and a script that takes a place through the library never sleep.
+- **What wakes it.** Its turn, the end of its waiting time, another run that takes its place, a signal, and the
+  silence of the others: when nobody has asked for 15 seconds, the first sleeper wakes, and each one behind it three
+  seconds later. So the end of the only run that was awake costs seconds and not the line.
+- **What it reads.** One file when it is written, `run-places/rest.json` (`run-rest/v1`). Every ask writes it under the
+  lock of the line: the order, who sleeps, who is next and what each waits for. The run that starts names the next one.
+- **What it says when it wakes.** Runs of its command finish while it sleeps, and by them it may be light or short
+  now. Every ask writes what the run says of itself into its record (`expected-<id>.json`), so the line and the run
+  judge it by one. By two of them each would leave a free resource to the other.
+- **What it keeps.** The kernel lease of its place in the line and its state, in open files that go on with the
+  process, one of each however often it sleeps. A signal in the moment it has no program that listens ends it as one that nobody catches.
+- **When it cannot.** The run says `this run waits with its whole program: <reason>` once and waits as before.
+
+A place that is given back is taken within a quarter of a second or as soon as the next run has started its program
+again: a run that is awake looks whether the holders changed four times a second, and asks when they did.
 
 ### Steps of one long program
 
@@ -1064,7 +1349,8 @@ A run that its operator stopped, or that was killed, is kept as `aborted`, with 
 (`running`) and the ones that never started (`pending`). It moves no usual time. A run is written down
 when it starts and every five seconds after, so the end of a killed one is known to about five seconds; it
 is told by the first reader that finds its process gone. A run that ended while it waited for its place
-never started and is not kept.
+never started and is not kept. A program that wants to hear of an end at once
+[follows the changes](#a-program-is-told-that-a-run-has-ended).
 
 Beside its time a run says who and what it was, and what it took:
 
@@ -1077,11 +1363,13 @@ Beside its time a run says who and what it was, and what it took:
 | `waited` | what it waited for, in order and without gaps: the runs that held the place or the `resource`, or the one before it; empty when it got its place at once, `null` when that is not known |
 | `deliveries` | the [deliveries](./delivery-stages.md) it named with `--delivery`, by id |
 | `releaseId` | the publication it was a stage of, the `invocationId` of `readNodePublications()` |
-| `usage.cpuMs` | CPU time of the run and everything it started |
-| `usage.peakMemoryBytes` | the most memory a sample saw, one a second: the anonymous memory of its scope, or the resident memory of its processes on a node without budgets |
+| `usage.cpuMs` | CPU time of the run and everything it started, on macOS with [the virtual machines and simulators it called for](#a-light-run-takes-the-place-of-its-resource) |
+| `usage.peakMemoryBytes` | the most memory a sample saw, one a second: the anonymous memory of its scope, or the memory of its processes on a node without budgets: what is resident on Linux, the footprint on macOS |
 | `command` | the digest of its command, by which it is known to be short |
 | `shortPlace` | whether it ran in [the place for short runs](#short-runs-do-not-wait-for-long-ones) |
+| `resourcePlace` | `true` when it ran in [the place of its resource](#a-light-run-takes-the-place-of-its-resource), omitted otherwise |
 | `undeclaredResources` | the [shared resources](#waiting-for-a-shared-resource-before-taking-a-place---needs) it used without `--needs`, each with `waitedMs`, how long it was seen waiting inside its place; `waitedMs: null`: no wait was seen. An empty list: it was watched and used none. `null`: nobody looked |
+| `compressedMemory` | on a Mac, how much of [the room for compressed memory](#the-newest-run-is-stopped-before-the-mac-is) was taken, from 0 to 1: `atStart`, the `most` while it worked, and `stoppedAt` when it was stopped for it; omitted where there is no such figure |
 | `outOfTurn` | the word it [started out of turn](#start-a-run-out-of-turn) by, with where it was said |
 | `revision.commit`, `revision.tree` | the commit it ran on, and a digest of the files as they were, committed or not |
 
@@ -1089,6 +1377,11 @@ Two runs with one `revision.tree` ran on the same code, also when it was committ
 what was not measured or not named, never a zero: a run without a scope of its own, every run on macOS
 among them, has no memory, and its CPU time counts the processes that ended and were waited for. A run
 that an earlier DevKit kept has `null` in every field it did not write.
+
+A run that ends otherwise than the last one of the same command, in the same directory and on the same files, is a flake.
+It says so at its end, `→ flake: it passed, and it failed at … on the same files`, `devkit run history --label` counts
+them, and `flakes` of `readNodeRunHistory()` has each with the `id` of both runs. Nothing is written for it, so the runs
+kept before 0.338.0 answer too. A run with `--sources-at`, one without a single command and a stopped one are left out.
 
 `runLibraryRelease` hands each stage command the environment that names its publication, as the second
 argument of `run`; pass it to the command, and the gates of the release carry its `releaseId`.
@@ -1099,15 +1392,75 @@ At its end a run says one line on standard error:
 → run time: 3 min 59 s, usually 1 min 0 s (median of 20 runs); slower than usual: send 3 min 7 s, usually 10.0 s
 ```
 
-The usual time is the median of the last twenty passed runs of the label in the project, by step as well,
-and is said from three of them on. A run or a step is slower than usual when it took half as long again
+The usual time is the median of the last twenty passed runs of the label in the repository, by step as well,
+and is said from three of them on. A project with a public and a private repository has a usual time in each, and
+`devkit run history` and `readNodeRunHistory()` list them apart, with `repository`. It is the `identity.repositoryId`
+of the passport above the directory the run started in. `null` is a run outside any, or one an earlier DevKit
+kept: such runs count for the repository when the project has only one with runs, and stand apart when it has more. A run or a step is slower than usual when it took half as long again
 and at least a second more. Give runs that do the same work one label, and runs that do not different ones.
 
 The times stand in `<stateRoot>/run-progress/history/runs/`, one file for each label and project
 (`run-time/v1`), for 90 days and at most two thousand runs; the last line of an `id` is the run. The runs that
-have not ended are in `open/` beside them. DevKit 0.332.0 on the same node counts an aborted run as a line
-it cannot read, and a run with a plan twice. A time that cannot be written is said and changes
+have not ended are in `open/` beside them. A run with a plan is written once, by the process that holds it:
+the plan writes a line of its own only when no living holder has the run open. Files written before 0.338.0
+have two lines for such a run, the first without `usage`, so a program that reads them itself takes the last
+line of each `id`. DevKit 0.332.0 on the same node counts an aborted run as a line it cannot read. A time that cannot be written is said and changes
 nothing in the run.
+
+### A program is told that a run has ended
+
+A program that shows runs, or acts when one is over, follows what happens to them instead of asking the queue
+and the history again and again:
+
+```ts
+import { followNodeRunChanges } from 'stitchdevkit/release/run-observation';
+
+for await (const page of followNodeRunChanges({ after: savedCursor, signal })) {
+  if (page.status === 'expired') await readTheHistoryOnce();
+  else for (const change of page.changes) show(change);
+  await save(page.cursor);
+}
+```
+
+| `type` | What happened | What it has beside the run |
+|---|---|---|
+| `queued` | the run stands in the line; one that got its place at once has no such change | |
+| `started` | its work began | `startedAt` |
+| `finished` | it ended | `status` (`passed`, `failed`, `aborted`), `failedStep`, `startedAt`, `finishedAt`, `durationMs` |
+| `left` | it is gone and never began: it gave up, was stopped, replaced or killed, or its place went back | |
+
+Each change (`run-change/v1`) names the run: `id`, `parentId`, `label`, `project`, `kind`, `task`, `cwd`. `at` is when
+it was written. A `status` of `null` is a run whose launcher could not say how it ended, and the history does not keep
+it. The steps of a run are in the history: `readNodeRunHistory({ label, project })` reads the one file of its label.
+A run started inside another one ends under the name of its plan, as the history has it; its `id` does not change.
+
+**One number.** `id` is the same in the line (`waiters[].id` of `readNodeQueue()`), in the place (`holders[].id`), in
+every change and in the history. `waiters[].id` is `null` for a run that an earlier DevKit put in the line, and for a
+workload of `runNodeWorkload`, which the history does not keep. `waitId` stays what a waiting run is raised by. A plan
+followed in a place has the number of the place, also when the run was started inside another one.
+
+**From a place on.** `readNodeRunChanges({ after })` answers one page, and `followNodeRunChanges` the same pages as
+they come. The first page comes at once, also when it is empty. A program that keeps the last `cursor` gets what
+happened while it was off, once. Without `after` the first page is empty and its `cursor` is the end of the journal:
+take it first, then read the queue, and nothing falls between the two. The journal is kept for 30 days; an older cursor
+is answered `expired`. A line this version cannot read is counted in `unreadable`, and a journal that cannot be read is
+thrown, never told as a quiet node.
+
+**A killed run.** A run that ends by itself is told as its end is written down, and the follower is woken by the file. A
+killed one tells nobody. Its process holds a kernel lock beside its record, and the kernel gives it back when the
+process is gone, so while a run waits, has a place or works, the follower asks for those locks once a second and writes
+the change itself: `aborted` for one that worked, `left` for one that never began. With no run on the node it asks
+nothing. `readNodeRunChanges` and the start of the next run do the same. `finishedAt` of a killed run is the last time
+it was seen alive, at most about five seconds before its end. A run of an earlier DevKit has no lock: its process is
+asked for, every fifteen seconds.
+
+A reader that may not write in the state of the node is told everything but the killed runs, which then come with the
+next run or with a reader that may. A run started under another account whose files the reader may not read is an error,
+as it is for the history.
+
+The journal lies in `<stateRoot>/run-progress/history/run-changes/`, one file for each day. Its lines are only added,
+and whole files leave. The number of a run that has not begun lies in `run-places/number-<waitId>.json`, and in
+`run-places/placed-<id>.json` once it has its place. A change that cannot be written is said and stops no run.
 
 ### Stand pause attribution, expected return, and history
 
@@ -1557,7 +1910,9 @@ file's owner sets it through its descriptor after opening (with umask 077, `open
 close the group out). The window between creating the file and this `fchmod` is microseconds; a second
 UID that opens the file inside it gets `EACCES`. A second UID from the file's group reads it and takes
 the lock through a read-only descriptor (`flock` does not require writing), without rewriting the trace;
-a UID outside the group gets `EACCES` at once, not a timeout. Confirmations are the
+a UID outside the group gets `EACCES` at once, not a timeout. A service whose unit mounts the tree
+read-only (`ProtectSystem=strict`) gets `EROFS` even as root and takes the lock the same way, which is
+how the read service follows the log of an application. Confirmations are the
 `kernel-file-lock.test.ts` tests: a real UID 65534 and creation under `umask 077` in a subprocess.
 Running two UIDs without a common group is not qualified.
 The registry atomic writer keeps exact 0640 itself. The consumer does not perform a path chmod over the

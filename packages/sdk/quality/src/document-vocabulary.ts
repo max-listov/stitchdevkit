@@ -41,7 +41,7 @@ export const VOCABULARY_LABEL_KEYS: readonly VocabularyLabelKey[] =
   VocabularyLabelKeySchema.options;
 
 /** The `##` sections of a task body the readers know. */
-const TaskSectionKeySchema = VocabularyLabelKeySchema.extract([
+export const TaskSectionKeySchema = VocabularyLabelKeySchema.extract([
   'origin',
   'why',
   'result',
@@ -66,6 +66,17 @@ const TaskOutcomeKeySchema = VocabularyLabelKeySchema.extract(['moved', 'rejecte
 export type TaskOutcomeKey = z.infer<typeof TaskOutcomeKeySchema>;
 export const TASK_OUTCOME_KEYS: readonly TaskOutcomeKey[] = TaskOutcomeKeySchema.options;
 
+/**
+ * The labels under an item of the plan of a research (`research-plan.ts`). They are no labels of a task: there the
+ * same words stand in the prose of an evidence, and the readers of a task do not know them.
+ */
+export const RESEARCH_ITEM_KEYS = ['task', 'before', 'after'] as const;
+export type ResearchItemKey = (typeof RESEARCH_ITEM_KEYS)[number];
+
+/** The labels of a check in the common list of a batch (`check-list.ts`). They are no labels of a task either. */
+export const CHECK_LIST_KEYS = ['from', 'how', 'afterRelease', 'returned'] as const;
+export type CheckListKey = (typeof CHECK_LIST_KEYS)[number];
+
 /** One spelling, or several with the one a writer uses first. */
 export type VocabularySpellings = string | readonly string[];
 
@@ -86,6 +97,21 @@ interface OwnerWitnessWords {
   readonly waited?: readonly string[];
 }
 
+/** The labels of a research in a vocabulary that names none. */
+const DEFAULT_RESEARCH_ITEM: Readonly<Record<ResearchItemKey, VocabularySpellings>> = {
+  task: 'Task',
+  before: 'Before',
+  after: 'After',
+};
+
+/** The labels of a common list in a vocabulary that names none. */
+const DEFAULT_CHECK_LIST: Readonly<Record<CheckListKey, VocabularySpellings>> = {
+  from: 'From',
+  how: 'Check',
+  afterRelease: 'After the release',
+  returned: 'Returned',
+};
+
 const DEFAULT_EPOCH_ATTRIBUTION: EpochAttributionLabels = {
   openedBy: 'opened by',
   conductedBy: 'conducted by',
@@ -104,6 +130,10 @@ export type VocabularyWords = {
   readonly absentModel?: readonly string[];
   /** Localized labels for epoch journal attribution rows. */
   readonly epochAttribution?: EpochAttributionLabels;
+  /** The labels under an item of the plan of a research; the English ones unless named. */
+  readonly researchItem?: Readonly<Record<ResearchItemKey, VocabularySpellings>>;
+  /** The labels of a check in the common list of a batch; the English ones unless named. */
+  readonly checkList?: Readonly<Record<CheckListKey, VocabularySpellings>>;
   /** The words by which an item waits for the owner to look instead of for a proof. */
   readonly ownerWitness?: OwnerWitnessWords;
 };
@@ -182,6 +212,21 @@ export const DeclaredVocabularySchema = z
     transferStopWords: WordListSchema.optional(),
     absentModel: WordListSchema.optional(),
     epochAttribution: EpochAttributionSchema.optional(),
+    researchItem: z
+      .strictObject({
+        task: SpellingsSchema,
+        before: SpellingsSchema,
+        after: SpellingsSchema,
+      })
+      .optional(),
+    checkList: z
+      .strictObject({
+        from: SpellingsSchema,
+        how: SpellingsSchema,
+        afterRelease: SpellingsSchema,
+        returned: SpellingsSchema,
+      })
+      .optional(),
     ownerWitness: z
       .strictObject({
         who: WordListSchema,
@@ -228,6 +273,8 @@ export interface DocumentVocabulary {
   readonly transferStopWords: ReadonlySet<string>;
   readonly absentModel: readonly string[];
   readonly epochAttribution: EpochAttributionLabels;
+  readonly researchItem: Readonly<Record<ResearchItemKey, readonly string[]>>;
+  readonly checkList: Readonly<Record<CheckListKey, readonly string[]>>;
   readonly ownerWitness: Required<OwnerWitnessWords>;
 }
 
@@ -237,6 +284,8 @@ function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
   );
   const of = (key: VocabularyLabelKey): readonly string[] => labels.get(key) ?? [];
   const fold = (word: string) => word.normalize('NFC').trim().toLowerCase();
+  const research = words.researchItem ?? DEFAULT_RESEARCH_ITEM;
+  const list = words.checkList ?? DEFAULT_CHECK_LIST;
   return {
     name,
     labels: {
@@ -260,6 +309,17 @@ function resolve(name: string, words: VocabularyWords): DocumentVocabulary {
     transferStopWords: new Set((words.transferStopWords ?? []).map(fold)),
     absentModel: (words.absentModel ?? []).map(fold),
     epochAttribution: words.epochAttribution ?? DEFAULT_EPOCH_ATTRIBUTION,
+    researchItem: {
+      task: spellingsOf(research.task),
+      before: spellingsOf(research.before),
+      after: spellingsOf(research.after),
+    },
+    checkList: {
+      from: spellingsOf(list.from),
+      how: spellingsOf(list.how),
+      afterRelease: spellingsOf(list.afterRelease),
+      returned: spellingsOf(list.returned),
+    },
     ownerWitness: {
       who: (words.ownerWitness?.who ?? []).map(fold),
       verbs: (words.ownerWitness?.verbs ?? []).map(fold),
@@ -347,8 +407,12 @@ export function labelPattern(
   vocabulary: DocumentVocabulary,
   keys: readonly VocabularyLabelKey[],
 ): string {
-  return keys
-    .flatMap((key) => vocabulary.labels[key])
+  return spellingPattern(keys.flatMap((key) => vocabulary.labels[key]));
+}
+
+/** The same of spellings somebody has at hand. */
+export function spellingPattern(spellings: readonly string[]): string {
+  return [...spellings]
     .sort((left, right) => right.length - left.length)
     .map((label) => label.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&'))
     .join('|');

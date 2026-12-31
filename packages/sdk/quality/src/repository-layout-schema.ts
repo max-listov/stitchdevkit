@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DOCUMENT_ID_FIELD } from './document-id-schema.ts';
 import { RepositoryRelativePathSchema } from './repository-content-contract.ts';
 import { isReplacedTaskField } from './task-header-fields.ts';
 
@@ -39,6 +40,8 @@ export const DEFAULT_REFERENCE_FIELDS: readonly string[] = ['related', 'depends-
  * `title` and `description` are what a list of tasks shows. The fields that said a part of the
  * description beside it have no place here (`task-header-fields.ts`).
  *
+ * `reviews` is absent because only a document outside the backlog has it.
+ *
  * Two measured fields are deliberately absent, and their absence is the check.
  * `type` repeats the directory a task sits in — two thousand and fourteen tasks
  * carried it, read by nothing. `responsible` is refused fleet-wide because one
@@ -53,14 +56,19 @@ export const DEFAULT_REFERENCE_FIELDS: readonly string[] = ['related', 'depends-
  * (`backlog-file-header.ts`), so history keeps its words without a repository
  * widening anything.
  *
+ * `id` stands first: it is the one field that never changes, and DevKit alone writes it
+ * (`document-id.ts`).
+ *
  * `requirements` is here because this package reads it: the requirements trace
  * joins a task to the requirements it claims by that field.
  *
  * `voices` passes that bar. It names the voice recordings a task came from, a
  * fleet-wide rule tells every task written from a recording to carry it, and
  * it stands in open tasks of several repositories. It answers the question
- * `workItemId`, `handoffId` and `origin` answer — where the task came from — so
- * it closes that group.
+ * `origin` answers — where the task came from — so it closes that group.
+ *
+ * `workItemId` and `handoffId` are the numbers a task had before `id`. Nothing
+ * reads or writes them; they keep a place because closed tasks still carry them.
  *
  * A repository that genuinely writes a field of its own adds it after this
  * order with `rules.headerFields`, one entry and one reason per field. It
@@ -95,6 +103,7 @@ export const DEFAULT_FIELD_ORDER: readonly string[] = [
   'handoffId',
   'origin',
   'voices',
+  'id',
 ];
 
 /**
@@ -107,6 +116,7 @@ export const REFUSED_HEADER_FIELDS: Readonly<Record<string, string>> = {
   type: 'repeats the directory a task sits in and is read by nothing',
   responsible:
     'fuses the author with whoever leads now; the append-only participants journal holds both',
+  reviews: 'says who has read a document, and a task is not read but done',
 };
 
 /** Why a header field is refused everywhere, or `undefined` for any other name — `constructor` included. */
@@ -174,7 +184,7 @@ export const DeclaredBacklogRootsSchema = z.union([
 const HeaderFieldNameSchema = z.string().regex(/^[A-Za-z][\w-]*$/);
 
 /**
- * The fields a repository adds after the suite order, each with its own reason.
+ * The fields a repository adds after the suite order and above the number, each with its own reason.
  *
  * Additive on purpose: the order belongs to the suite, so a repository can
  * neither drop a field of it nor move one, and adding a field costs one entry
@@ -224,7 +234,8 @@ export const DeclaredHeaderFieldsSchema = z
 export type DeclaredHeaderFields = z.infer<typeof DeclaredHeaderFieldsSchema>;
 
 /**
- * The header order a repository reads: the suite order, then its own fields. The one place it is assembled.
+ * The header order a repository reads: the suite order, its own fields, and the number of the document on the
+ * last line. The one place it is assembled.
  *
  * A declared field the suite order already holds, or a repeated one, adds nothing: a catalog reads
  * declarations written for an older suite order, and the order it derives keeps each field once.
@@ -232,9 +243,10 @@ export type DeclaredHeaderFields = z.infer<typeof DeclaredHeaderFieldsSchema>;
 export function headerOrder(
   declared: readonly { readonly field: string }[] | undefined,
 ): string[] {
-  const order = [...DEFAULT_FIELD_ORDER];
-  for (const { field } of declared ?? []) if (!order.includes(field)) order.push(field);
-  return order;
+  const order = DEFAULT_FIELD_ORDER.filter((field) => field !== DOCUMENT_ID_FIELD);
+  for (const { field } of declared ?? [])
+    if (field !== DOCUMENT_ID_FIELD && !order.includes(field)) order.push(field);
+  return [...order, DOCUMENT_ID_FIELD];
 }
 
 /** Both shapes the whole order was written in, read only to word the migration; a name that is not a string is left out. */

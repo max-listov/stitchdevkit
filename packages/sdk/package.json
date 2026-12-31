@@ -1,8 +1,9 @@
 {
   "name": "stitchdevkit",
-  "version": "0.337.0",
+  "version": "0.338.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -35,6 +36,7 @@
     "./release/artifacts": "./release/src/release-artifacts.ts",
     "./release/artifacts/browser": "./release/src/release-artifacts-browser.ts",
     "./release/contracts": "./release/src/release-contracts.ts",
+    "./release/ci-run": "./release/src/run/ci-run-contract.ts",
     "./release/library": "./release/src/library/index.ts",
     "./release/npm": "./release/src/npm/index.ts",
     "./release/installable": "./release/src/installable-release/index.ts",
@@ -55,6 +57,7 @@
     "./quality/backlog": "./quality/src/backlog-entry.ts",
     "./quality/backlog/browser": "./quality/src/backlog-browser-entry.ts",
     "./quality/document-blocks": "./quality/src/document-blocks-entry.ts",
+    "./quality/work-file": "./quality/src/work-file.ts",
     "./quality/requirements": "./quality/src/requirements-entry.ts",
     "./quality/policy": "./quality/src/policy-entry.ts"
   },
@@ -100,8 +103,8 @@
   },
   "dependencies": {
     "yaml": "2.9.1",
-    "stitchkit": "0.154.0",
-    "@stitchwire/client": "0.40.0",
+    "stitchkit": "0.155.0",
+    "@stitchwire/client": "0.42.0",
     "ky": "2.3.0",
     "oxc-parser": "0.164.0",
     "@modelcontextprotocol/client": "2.6.0",

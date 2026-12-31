@@ -4,6 +4,7 @@ import { describeFailure } from '../../terminal/failure-text.ts';
 import { writeFdSyncSafely, writeResidentLifecycleLine } from './lifecycle-line.ts';
 import { startLoopClock } from './loop-clock.ts';
 import { startResidentNodeReadService } from './node-read-service.ts';
+import { forgetResidentRuntimeEnvironment } from './resident-runtime-environment.ts';
 import { RESIDENT_STOP_DRAIN_GRACE_MS, RESIDENT_STOP_WATCHDOG_MS } from './stop-bound.ts';
 
 const UNREPORTED_CLOSE_ERROR = Symbol('resident-unreported-close-error');
@@ -64,6 +65,7 @@ export async function runResidentNodeReadService(
   input: Parameters<typeof startResidentNodeReadService>[0] = {},
   options: { watchdogMs?: number } = {},
 ): Promise<number> {
+  forgetResidentRuntimeEnvironment(Bun.env);
   const service = await startResidentNodeReadService(input);
   const clock = startLoopClock();
   /*

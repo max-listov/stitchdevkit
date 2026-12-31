@@ -237,7 +237,7 @@ await Bun.write(${JSON.stringify(bCwd)}, process.cwd());
     }
   }, 30_000);
 
-  test('granted run with wrapper re-enters once into a 0600 temp plan file for parallel waves, passes task, and runs sequential plans directly', async () => {
+  test('granted run with wrapper re-enters once into a 0600 temp plan file for a plan of several steps, passes task, and runs a single step directly', async () => {
     const dir = await tempRoot('step-plan-reentry-');
     const parallelPlanFile = path.join(dir, 'parallel.json');
     await writeFile(
@@ -324,26 +324,23 @@ await Bun.write(${JSON.stringify(bCwd)}, process.cwd());
       expect(await Bun.file(observed.tempPlanPath).exists()).toBe(false);
     }
 
-    /* Negative control: sequential plan with wrapper does not re-enter. */
-    const sequentialPlanFile = path.join(dir, 'sequential.json');
+    /* Negative control: a plan of one step opens the scope once by itself. */
+    const singlePlanFile = path.join(dir, 'single.json');
     await writeFile(
-      sequentialPlanFile,
+      singlePlanFile,
       JSON.stringify({
         schema: 'run-step-plan/v1',
-        steps: [
-          { name: 'one', argv: ['echo', 'one'] },
-          { name: 'two', argv: ['echo', 'two'] },
-        ],
+        steps: [{ name: 'one', argv: ['echo', 'one'] }],
       }),
     );
-    const sequentialArgvs: Array<readonly string[]> = [];
-    const seqOutcome = await runStepPlanInNodePlace({
-      plan: await readRunStepPlan(sequentialPlanFile),
-      label: 'seq-plan',
+    const singleArgvs: Array<readonly string[]> = [];
+    const singleOutcome = await runStepPlanInNodePlace({
+      plan: await readRunStepPlan(singlePlanFile),
+      label: 'single-plan',
       kind: 'test',
       projectId: 'sample-app',
       runtimeMaxSeconds: 120,
-      progressRoot: path.join(dir, 'seq-progress'),
+      progressRoot: path.join(dir, 'single-progress'),
       report: () => {},
       deps: {
         held: () => null,
@@ -357,15 +354,12 @@ await Bun.write(${JSON.stringify(bCwd)}, process.cwd());
         }),
         stop: async (scope) => ({ status: 'absent', unit: scope.unit }),
         execute: async (argv) => {
-          sequentialArgvs.push(argv);
+          singleArgvs.push(argv);
           return 0;
         },
       },
     });
-    expect(seqOutcome).toEqual({ status: 'ran', exitCode: 0 });
-    expect(sequentialArgvs).toEqual([
-      ['systemd-run', '--scope', 'echo', 'one'],
-      ['systemd-run', '--scope', 'echo', 'two'],
-    ]);
+    expect(singleOutcome).toEqual({ status: 'ran', exitCode: 0 });
+    expect(singleArgvs).toEqual([['systemd-run', '--scope', 'echo', 'one']]);
   }, 30_000);
 });

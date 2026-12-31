@@ -15,6 +15,41 @@ export {
   splitReferenceValue,
 } from './backlog-reference.ts';
 export {
+  DOCUMENT_ID_FIELD,
+  type DocumentIdFinding,
+  DocumentIdFindingSchema,
+  DocumentIdSchema,
+  type DocumentIdsReport,
+  DocumentIdsReportSchema,
+  documentIdProblem,
+  isDocumentId,
+} from './document-id-schema.ts';
+export {
+  type DocumentReview,
+  DocumentReviewSchema,
+  REVIEWS_FIELD,
+} from './document-reviews-schema.ts';
+export {
+  type ArchitectureStatus,
+  ArchitectureStatusSchema,
+  type DecisionStatus,
+  DecisionStatusSchema,
+  DOCUMENT_STATUS_SINCE,
+  DOCUMENT_STATUSES,
+  DOCUMENT_TYPE_FOLDERS,
+  type DocumentStatusFinding,
+  DocumentStatusFindingSchema,
+  type DocumentStatusLanguage,
+  type DocumentStatusReport,
+  DocumentStatusReportSchema,
+  type DocumentType,
+  DocumentTypeSchema,
+  documentStatusName,
+  documentTypeName,
+  type ResearchStatus,
+  ResearchStatusSchema,
+} from './document-status-schema.ts';
+export {
   DeclaredVocabularySchema,
   type DocumentVocabulary,
   declaredVocabulary,
@@ -70,18 +105,25 @@ export {
 export {
   RESEARCH_HEADER_FIELDS,
   RESEARCH_REQUIRED_BY_KIND,
-  RESEARCH_REQUIRED_WHEN_CONCLUDED,
+  RESEARCH_REQUIRED_WHEN_COMPLETED,
   type ResearchContractReport,
   type ResearchFinding,
   ResearchFindingSchema,
   type ResearchInspection,
   type ResearchKind,
   ResearchKindSchema,
-  type ResearchStatus,
-  ResearchStatusSchema,
   type ResearchTake,
   ResearchTakeSchema,
 } from './research-contract-schema.ts';
+export {
+  type ResearchItemState,
+  ResearchItemStateSchema,
+  type ResearchPlan,
+  type ResearchPlanItem,
+  ResearchPlanItemSchema,
+  ResearchPlanSchema,
+  readResearchPlan,
+} from './research-plan.ts';
 export {
   fencedOpenBoxes,
   parseTaskBody,
@@ -112,6 +154,8 @@ export {
   TaskCategorySchema,
 } from './task-category.ts';
 export {
+  answerCheck,
+  type CheckAnswer,
   judgeCheck,
   type TaskCheck,
   TaskCheckSchema,

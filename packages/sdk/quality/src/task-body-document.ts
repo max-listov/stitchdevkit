@@ -27,6 +27,7 @@ import { parseTaskBody } from './task-body.ts';
 import { inspectTaskBody } from './task-body-contract.ts';
 import { inspectTransferTargets, owesTaskRule } from './task-body-evidence.ts';
 import { inspectEvidencePaths } from './task-body-evidence-fs.ts';
+import { inspectRequiredSections } from './task-sections.ts';
 
 type DocumentBodyInput =
   | { file: string; closing?: boolean; root?: never; markdown?: never }
@@ -41,8 +42,8 @@ type DocumentBodyInput =
  * rules whether the task owes the form (`taskBodySince` / `taskEvidenceSince`, its `created`
  * and its journal) and whether it is a closed record, and returns the findings the check
  * would make for the body. A document that is not a task of a declared backlog, or a
- * repository that declared neither `taskBodySince` nor `taskEvidenceSince`, owes nothing
- * and yields none.
+ * repository that declared none of `taskBodySince`, `taskEvidenceSince` and
+ * `requiredSections`, owes nothing and yields none.
  *
  * Supply `root`, `file` and `markdown` to inspect prepared text in the specified checkout.
  * Findings use paths relative to that root. A future file and its stage may be absent.
@@ -135,7 +136,9 @@ async function inspectScopedDocumentBody(input: {
   }
   if (
     location.kind !== 'task' ||
-    (settings.taskBodySince === undefined && settings.taskEvidenceSince === undefined)
+    (settings.taskBodySince === undefined &&
+      settings.taskEvidenceSince === undefined &&
+      settings.requiredSections === undefined)
   )
     return [];
   const text = await input.readMarkdown();
@@ -152,13 +155,20 @@ async function inspectScopedDocumentBody(input: {
       },
     ];
   const participants = participantsOf(frontmatterOf(text));
-  const findings = inspectTaskBody(file, text, {
-    since: settings.taskBodySince,
-    evidenceSince: settings.taskEvidenceSince,
-    participants,
-    closedRecord: input.closing === true || isArchivedBacklogFile(file, roots),
-    vocabulary,
-  });
+  const findings = [
+    ...inspectRequiredSections(file, text, {
+      required: settings.requiredSections,
+      vocabulary,
+      stage: location.stage,
+    }),
+    ...inspectTaskBody(file, text, {
+      since: settings.taskBodySince,
+      evidenceSince: settings.taskEvidenceSince,
+      participants,
+      closedRecord: input.closing === true || isArchivedBacklogFile(file, roots),
+      vocabulary,
+    }),
+  ];
   if (owesTaskRule(text, { since: settings.taskEvidenceSince, participants })) {
     const items = parseTaskBody(text, vocabulary).items;
     const tasks = await readTasks(directory, roots);

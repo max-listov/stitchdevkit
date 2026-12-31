@@ -274,12 +274,14 @@ type dataPlane struct {
 	router  *traffic.Router
 	server  *http.Server
 	leaving atomic.Bool
-	connsMu sync.Mutex
-	conns   map[net.Conn]http.ConnState
+	// accepted is closed when serve took its last connection: from then on conns holds them all.
+	accepted chan struct{}
+	connsMu  sync.Mutex
+	conns    map[net.Conn]http.ConnState
 }
 
 func newDataPlane(cfg Config, router *traffic.Router) *dataPlane {
-	p := &dataPlane{cfg: cfg, router: router, conns: map[net.Conn]http.ConnState{}}
+	p := &dataPlane{cfg: cfg, router: router, accepted: make(chan struct{}), conns: map[net.Conn]http.ConnState{}}
 	var handler http.Handler = router
 	if cfg.LogRequests {
 		handler = logRequests(cfg.Logger, handler)
@@ -296,6 +298,7 @@ func newDataPlane(cfg Config, router *traffic.Router) *dataPlane {
 
 func (p *dataPlane) serve(l net.Listener) error {
 	err := p.server.Serve(l)
+	close(p.accepted)
 	if p.leaving.Load() {
 		return nil
 	}

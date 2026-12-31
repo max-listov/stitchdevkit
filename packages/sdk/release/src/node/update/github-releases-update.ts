@@ -218,6 +218,7 @@ export async function executeGithubReleasesUpdate(input: {
             libraryRoot: paths.libraryRoot,
             targetVersion: head.version,
             platform: paths.platform,
+            profileFile: paths.profileFile,
             signal,
             ...updateInput.previousWriters,
           });

@@ -6,6 +6,7 @@ import { declaredRepositoryPolicy } from './passport-policy.ts';
 import type {
   RequiredFieldSchema,
   RequiredParticipantRoleSchema,
+  RequiredSection,
 } from './passport-rules-schema.ts';
 import { PASSPORT_FILE, type Passport } from './passport-schema.ts';
 import type {
@@ -60,6 +61,7 @@ export function backlogSettingsFromPassport(declaration: Passport): {
   referenceFields?: readonly string[];
   requiredFields?: readonly z.infer<typeof RequiredFieldSchema>[];
   requiredParticipantRoles?: readonly z.infer<typeof RequiredParticipantRoleSchema>[];
+  requiredSections?: readonly RequiredSection[];
   ownerAcceptedHistory?: readonly OwnerAcceptedHistory[];
   fieldOrder?: readonly string[];
   executorProseSince?: string;
@@ -112,6 +114,7 @@ export function backlogSettingsFromPassport(declaration: Passport): {
       : {}),
 
     ...(rules?.requiredFields ? { requiredFields: rules.requiredFields } : {}),
+    ...(rules?.requiredSections ? { requiredSections: rules.requiredSections } : {}),
     ...(rules?.ownerAcceptedHistory
       ? { ownerAcceptedHistory: rules.ownerAcceptedHistory }
       : {}),

@@ -58,6 +58,9 @@ func (p *dataPlane) stop(public net.Listener, handedOver bool) {
 	started := time.Now()
 	p.leaving.Store(true)
 	_ = public.Close()
+	// A connection taken from the queue a moment before is not in conns until serve recorded it. Counted
+	// now, it would be missed, and the process would exit and reset it under the request it carries.
+	<-p.accepted
 	sockets := make(chan struct{})
 	if handedOver {
 		close(sockets)

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { describeWaitingRun } from '../run/run-describe-command.ts';
-import { MOST_RUN_TASKS, parseStepNames, runTaskList } from '../run/run-description.ts';
+import { parseStepNames, runTaskList } from '../run/run-description.ts';
 import { RunTaskSchema } from '../run/run-origin.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
@@ -68,8 +68,6 @@ export async function describeRunCommand(
       '--steps are different names of 1 to 200 characters',
       null,
     );
-  if (tasks.length > MOST_RUN_TASKS)
-    throw new NodeCliUsageError(`--task names at most ${MOST_RUN_TASKS} tasks`, null);
   if (tasks.length === 0 && steps === undefined)
     throw new NodeCliUsageError(
       'name what the run is for with --task, --steps or both',

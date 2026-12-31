@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { appendFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ExtraLogDeclaration } from '../src/epochs/baseline-contract.ts';
+import type { ExtraLogDeclaration } from '../src/epochs/declaration-contract.ts';
 import { runEpochProbe } from '../src/epochs/probe.ts';
 import { identity } from './epochs-host-fixture.ts';
 import {

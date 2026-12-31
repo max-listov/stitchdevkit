@@ -2,6 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { inspectBacklogContract } from './backlog-contract.ts';
+import {
+  declaredVocabulary,
+  type TaskSectionKey,
+  writtenLabel,
+} from './document-vocabulary.ts';
+import { readPassport } from './passport.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 
 const WHO = 'fixture runner';
@@ -94,6 +100,43 @@ export async function namedFields(input: {
       named: report.findings
         .filter((finding) => finding.reason === 'missing-required-field')
         .map((finding) => finding.token),
+      tasks: report.tasks.size,
+    };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Whether a task of that day with no section at all is asked for this one. Created and edited the same
+ * day, so either basis places it. Only the section under test is named: the others lack too.
+ */
+export async function namedSections(input: {
+  declarationText: string;
+  day: string;
+  stage: string;
+  section: TaskSectionKey;
+}): Promise<{ named: string[]; tasks: number }> {
+  const { day, stage, section } = input;
+  const root = await mkdtemp(path.join(tmpdir(), 'declared-requirements-'));
+  try {
+    await writeFile(path.join(root, PASSPORT_FILE), input.declarationText);
+    await mkdir(path.join(root, `docs/backlog/${stage}`), { recursive: true });
+    await writeFile(
+      path.join(root, `docs/backlog/${stage}/${day}-fixture.md`),
+      fixture(day, day, null, [], stage),
+    );
+    const passport = await readPassport(root);
+    const vocabulary = declaredVocabulary(passport?.rules?.vocabulary);
+    const heading =
+      vocabulary === null ? null : `## ${writtenLabel(vocabulary, section)}`;
+    const report = await inspectBacklogContract({ root });
+    return {
+      named: report.findings.some(
+        ({ reason, token }) => reason === 'missing-required-section' && token === heading,
+      )
+        ? [section]
+        : [],
       tasks: report.tasks.size,
     };
   } finally {

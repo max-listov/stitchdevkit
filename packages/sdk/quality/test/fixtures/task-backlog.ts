@@ -22,7 +22,7 @@ const BODY = `## Plan
 - [ ] Both read one file.
 `;
 
-const RULES = {
+export const RULES = {
   vocabulary: 'en',
   taskBodySince: '2026-01-01 00:00 +00:00',
   taskEvidenceSince: '2026-01-01 00:00 +00:00',
@@ -34,7 +34,7 @@ const RULES = {
 /** A private repository with an empty backlog, and `devkit task` in it. */
 export async function taskBacklog(
   policy = 'own-private',
-  rules: Readonly<Record<string, string>> = RULES,
+  rules: Readonly<Record<string, unknown>> = RULES,
   environment: Readonly<Record<string, string | undefined>> = owner,
 ) {
   /* A folder of its own: checkouts of one project that lie side by side are one project. */

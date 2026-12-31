@@ -70,7 +70,7 @@ function saySkipped(
 ): void {
   for (const file of skipped)
     stdout(
-      `· skipped ${file}: it declares ${name}, and nothing installs it (no workspace member, no bun.lock beside it)`,
+      `· skipped ${file}: it declares ${name}, and nothing installs it (no workspace member, and no bun.lock beside it or a folder of fixtures)`,
     );
 }
 

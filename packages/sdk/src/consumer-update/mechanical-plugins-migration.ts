@@ -1,6 +1,5 @@
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { parsePassport } from '../../quality/src/passport.ts';
 import { PASSPORT_FILE } from '../../quality/src/passport-schema.ts';
 import { materialisedPolicyDirectory } from '../../quality/src/policy-config.ts';
@@ -20,6 +19,7 @@ import { fileSha256 } from '../file-sha256.ts';
 import { lstatOrNull, readdirOrEmpty, statOrNull } from '../fs-presence.ts';
 import { DEVKIT_PACKAGE_NAME } from '../package-identity.ts';
 import { devkitPackageRoot } from '../package-root.ts';
+import { writeProjectFile } from '../project-file.ts';
 import {
   type ConsumerMechanicalMigration,
   ConsumerMechanicalMigrationSchema,
@@ -250,7 +250,7 @@ export async function rerenderQualityPlugins(input: {
     const target = path.join(pluginDir, name);
     await assertConsumerPath(consumerRoot, target, 'quality plugin file');
     const content = expected.get(name);
-    if (content !== undefined) await writeFileAtomic(target, content);
+    if (content !== undefined) await writeProjectFile(target, content);
   }
   for (const name of stale) {
     const target = path.join(pluginDir, name);

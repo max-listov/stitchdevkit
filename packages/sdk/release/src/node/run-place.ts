@@ -19,7 +19,7 @@ import {
   type RunWorkKind,
 } from '../../../src/run-progress-contract.ts';
 import type { RunFacts } from '../../../src/run-record.ts';
-import type { OutOfTurnWord } from '../../../src/run-times.ts';
+import type { OutOfTurnWord, RunTime } from '../../../src/run-times.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { operatorLine } from '../engine/command-output.ts';
 import { runNamedEnvironment } from '../process/run-process-names.ts';
@@ -34,14 +34,19 @@ import {
   type RunTasks,
 } from '../run/run-description.ts';
 import { watchUndeclaredResources } from '../run/undeclared-resources.ts';
+import type { ProcessTable } from '../system/process-table.ts';
+import type { CommandRest } from './command-rest.ts';
 import type { RunDiskGuard } from './disk-guard.ts';
 import { type HeldNodeRun, type HeldQueueRun, heldNodeRun } from './held-run.ts';
+import type { CompressorMeter } from './machine-overload.ts';
 import {
   describePauseInterruption,
   type ReleaseMemoryPauseRestoreOptions,
 } from './memory/pause-restore.ts';
+import { guardCompressor, type RunCompressorGuard } from './run-compressor-guard.ts';
 import { nodeRunDiskGuard } from './run-disk-guard.ts';
 import type { NodeRunWait } from './run-line.ts';
+import { guardRunMemory } from './run-memory-guard.ts';
 import { type NodeRunPlace, takeNodeRunPlace } from './run-place-acquire.ts';
 import { type RunScope, stopRunScopeAfter } from './run-place-scope.ts';
 import { type EndedScopeMemoryDeps, reportEndedScopeMemory } from './run-scope-memory.ts';
@@ -193,7 +198,7 @@ function grantedRunEnvironmentAdditions(input: {
       ? {
           [RUN_PROGRESS_ENVIRONMENT]: formatRunProgressEnvironment({
             root: taken.progressRoot,
-            runId: outerProgress?.parentId ? null : taken.admissionId,
+            runId: taken.admissionId,
             parentId: outerProgress?.parentId ?? null,
             admissionId: taken.admissionId,
             namedRunId: outerProgress?.namedRunId ?? null,
@@ -216,6 +221,22 @@ function grantedRunEnvironmentAdditions(input: {
   };
 }
 
+/** What the history keeps of the room for compressed memory; nothing on a machine without this figure. */
+function compressedMemoryOf(
+  atStart: number | null | undefined,
+  guard: RunCompressorGuard | null,
+): RunTime['compressedMemory'] {
+  const most = guard?.most() ?? null;
+  const stoppedAt = guard?.stoppedAt() ?? null;
+  return atStart === undefined && most === null
+    ? undefined
+    : {
+        atStart: atStart ?? null,
+        most: most === null ? (atStart ?? null) : Math.max(most, atStart ?? 0),
+        ...(stoppedAt === null ? {} : { stoppedAt }),
+      };
+}
+
 /** How paused stands are given back: said to be after an interrupted run, by a signal or by the work itself. */
 function restoreAfter(
   signal: AbortSignal,
@@ -227,6 +248,58 @@ function restoreAfter(
     : { interrupted: true, detail: describePauseInterruption(reason) };
 }
 
+/** The disk guard of the node, once its settings are where this version reads them, or the one a test gave. */
+async function diskOfRun(
+  projectId: string | undefined,
+  deps: { profileFile?: string; disk?: RunDiskGuard | null } | undefined,
+  report: (line: string) => void,
+): Promise<RunDiskGuard | null> {
+  if (deps?.disk !== undefined) return deps.disk;
+  await moveOlderSettingsBeforeRun({ profileFile: deps?.profileFile, report });
+  return await nodeRunDiskGuard(projectId ?? null, deps?.profileFile);
+}
+
+/** What a test replaces of a run and its place. */
+interface NodeRunPlaceDeps {
+  held?: () => HeldNodeRun | null;
+  heldQueue?: () => Promise<HeldQueueRun | null>;
+  profileFile?: string;
+  take?: (input: {
+    label: string;
+    runtimeMaxSeconds?: number;
+    memoryMb?: number;
+    wait?: NodeRunWait;
+    outOfTurn?: OutOfTurnWord;
+    needs?: readonly string[];
+    deliveries?: readonly string[];
+    steps?: RunSteps;
+    command?: string;
+    rest?: CommandRest;
+    project?: string | null;
+    cwd?: string | null;
+    kind?: RunWorkKind | null;
+    heavy?: boolean;
+    task?: RunTasks | null;
+    profileFile?: string;
+    signal?: AbortSignal;
+    report?: (line: string) => void;
+  }) => Promise<NodeRunPlace>;
+  stop?: (scope: RunScope) => Promise<RunScopeStop>;
+  namedRunDirectory?: string;
+  /** Ctrl-C of this process by default. */
+  interrupts?: NodeRunInterrupts;
+  /** The disk guard of this run; the node's own by default, `null` for none. */
+  disk?: RunDiskGuard | null;
+  /** Ambient environment to derive the child command environment from; `Bun.env` by default. */
+  ambientEnvironment?: Readonly<Record<string, string | undefined>>;
+  /** How the journal of an ended scope is read; the real journal unless `take` is scripted. */
+  scopeMemory?: EndedScopeMemoryDeps;
+  /** How much of the room for compressed memory is taken; what this machine says by default. */
+  compressor?: CompressorMeter;
+  /** The processes a run with a limit of its own is weighed by; those of this machine by default. */
+  readProcesses?: () => Promise<ProcessTable>;
+}
+
 export async function withNodeRunPlace<T>(input: {
   label: string;
   /** Project of an unmanaged run, when the current checkout does not supply a passport. */
@@ -235,6 +308,8 @@ export async function withNodeRunPlace<T>(input: {
   cwd?: string | null;
   /** Typed workload kind (`gate`, `build`, `test`, `acceptance`, `verify`, `quality`, `release`). */
   kind?: RunWorkKind;
+  /** It takes an ordinary place whatever its earlier runs were measured at (`devkit run --heavy`). */
+  heavy?: boolean;
   /** The task the run is for, as the caller names it, or every one of them. */
   task?: RunTasks;
   facts?: RunFacts;
@@ -269,40 +344,10 @@ export async function withNodeRunPlace<T>(input: {
    * asked of the scope's journal, and memory that ended it is said (`run-memory-exceeded:`).
    */
   failed?: (value: T) => boolean;
+  /** The sleep of the command this process was started for, while it waits (`command-rest.ts`). */
+  rest?: CommandRest;
   /** What a test replaces; the defaults are the real node and the real stop. */
-  deps?: {
-    held?: () => HeldNodeRun | null;
-    heldQueue?: () => Promise<HeldQueueRun | null>;
-    profileFile?: string;
-    take?: (input: {
-      label: string;
-      runtimeMaxSeconds?: number;
-      memoryMb?: number;
-      wait?: NodeRunWait;
-      outOfTurn?: OutOfTurnWord;
-      needs?: readonly string[];
-      deliveries?: readonly string[];
-      steps?: RunSteps;
-      command?: string;
-      project?: string | null;
-      cwd?: string | null;
-      kind?: RunWorkKind | null;
-      task?: RunTasks | null;
-      profileFile?: string;
-      signal?: AbortSignal;
-      report?: (line: string) => void;
-    }) => Promise<NodeRunPlace>;
-    stop?: (scope: RunScope) => Promise<RunScopeStop>;
-    namedRunDirectory?: string;
-    /** Ctrl-C of this process by default. */
-    interrupts?: NodeRunInterrupts;
-    /** The disk guard of this run; the node's own by default, `null` for none. */
-    disk?: RunDiskGuard | null;
-    /** Ambient environment to derive the child command environment from; `Bun.env` by default. */
-    ambientEnvironment?: Readonly<Record<string, string | undefined>>;
-    /** How the journal of an ended scope is read; the real journal unless `take` is scripted. */
-    scopeMemory?: EndedScopeMemoryDeps;
-  };
+  deps?: NodeRunPlaceDeps;
 }): Promise<{ status: 'refused'; message: string } | { status: 'done'; value: T }> {
   const held = (input.deps?.held ?? heldNodeRun)();
   if (held !== null) return { status: 'done', value: await input.inside(held) };
@@ -336,18 +381,18 @@ export async function withNodeRunPlace<T>(input: {
     process.on('SIGTERM', terminate);
     process.on('SIGHUP', terminate);
   }
+  const slept = input.rest?.resumed ?? null;
+  if (slept?.state.signal === 'SIGINT') interrupt();
+  else if (slept?.state.signal) terminate(slept.state.signal);
   const report = input.report ?? operatorLine;
-  if (input.deps?.disk === undefined)
-    await moveOlderSettingsBeforeRun({ profileFile: input.deps?.profileFile, report });
-  const disk =
-    input.deps?.disk === undefined
-      ? await nodeRunDiskGuard(input.projectId ?? null, input.deps?.profileFile)
-      : input.deps.disk;
+  const disk = await diskOfRun(input.projectId, input.deps, report);
   try {
     /* Before the line: a run that would be refused for the disk does not wait an hour to learn it. */
-    const full = await diskRefusalAfterReclaim(disk, input.reclaim, report);
+    const full = slept
+      ? null
+      : await diskRefusalAfterReclaim(disk, input.reclaim, report);
     if (full) return { status: 'refused', message: full };
-    const queuedAt = new Date();
+    const queuedAt = input.rest?.queuedAt ?? new Date();
     const cwd = resolveRunCwd(input.cwd);
     const command = input.argv === undefined ? null : canonicalDigest(input.argv);
     const taken = await (input.deps?.take ?? takeNodeRunPlace)({
@@ -362,9 +407,11 @@ export async function withNodeRunPlace<T>(input: {
       ...(input.facts?.deliveries ? { deliveries: input.facts.deliveries } : {}),
       ...(input.steps ? { steps: input.steps } : {}),
       ...(command === null ? {} : { command }),
+      ...(input.rest ? { rest: input.rest } : {}),
       ...(input.projectId ? { project: input.projectId } : {}),
       ...(cwd === null ? {} : { cwd }),
       ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.heavy ? { heavy: true } : {}),
       ...(input.task ? { task: input.task } : {}),
       ...(input.deps?.profileFile === undefined
         ? {}
@@ -420,6 +467,8 @@ export async function withNodeRunPlace<T>(input: {
         report,
       });
       let measured: { startedAt: Date; finishedAt: Date } | null = null;
+      let compressor: RunCompressorGuard | null = null;
+      let endedWell = false;
       const work = async () => {
         const named = await runNamedEnvironment({
           label: input.label,
@@ -427,9 +476,28 @@ export async function withNodeRunPlace<T>(input: {
           environment: input.deps?.ambientEnvironment ?? Bun.env,
           report,
         });
+        const guard = guardRunMemory({
+          root: process.pid,
+          limitBytes: taken.treeLimitBytes,
+          report,
+          readTable: input.deps?.readProcesses,
+        });
+        compressor = guardCompressor({
+          run:
+            taken.queueHeld === undefined
+              ? null
+              : {
+                  stateRoot: taken.queueHeld.stateRoot,
+                  admissionId: taken.queueHeld.admissionId,
+                },
+          root: process.pid,
+          report,
+          measure: input.deps?.compressor,
+          readTable: input.deps?.readProcesses,
+        });
         const began = new Date();
         try {
-          return await input.granted({
+          const value = await input.granted({
             held: taken.held,
             wrapper: taken.wrapper,
             scope,
@@ -438,7 +506,11 @@ export async function withNodeRunPlace<T>(input: {
             environment: runPlaceEnvironment(taken.held, grantedAdditions, named),
             signal: interrupted.signal,
           });
+          endedWell = !(input.failed ?? isFailedAnswer)(value);
+          return value;
         } finally {
+          guard.stop();
+          compressor.stop();
           /* The scope is stopped after this, for seconds that are no part of the command. */
           measured = { startedAt: began, finishedAt: new Date() };
           teardownPhase = true;
@@ -464,14 +536,20 @@ export async function withNodeRunPlace<T>(input: {
               scopeUnit: scope?.unit ?? null,
               command,
               shortPlace: taken.shortPlace ?? false,
+              ...(taken.resourcePlace ? { resourcePlace: true } : {}),
               outOfTurn: taken.outOfTurn ?? null,
               undeclaredResources: () => resources?.read() ?? null,
+              compressedMemory: () =>
+                compressedMemoryOf(taken.compressorShare, compressor),
               startedAt,
             }
           : null,
         {
           failed: input.failed ?? isFailedAnswer,
-          stopped: () => interrupted.signal.aborted,
+          /* What the machine stopped says nothing of the code the run was for. */
+          stopped: () =>
+            interrupted.signal.aborted ||
+            (!endedWell && compressor !== null && compressor.stoppedAt() !== null),
           measured: () => measured,
           report,
         },

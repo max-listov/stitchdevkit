@@ -1,5 +1,11 @@
 import { readRuns } from '../../src/run-record.ts';
 import type { RunTime } from '../../src/run-times.ts';
+import {
+  describeSettledList,
+  type SaidOf,
+  type SettledList,
+  settleCheckList,
+} from './check-list-settle.ts';
 import { documentPassportAt } from './document-passport.ts';
 import { documentStamp } from './document-stamp.ts';
 import {
@@ -7,7 +13,8 @@ import {
   type StampEnvironment,
 } from './document-stamp-zone.ts';
 import { describeProject } from './project/describe.ts';
-import { type CheckVerdict, judgeCheck, type TaskCheck } from './task-check.ts';
+import { describeMachineProjects } from './project/machine.ts';
+import { answerCheck, type TaskCheck } from './task-check.ts';
 import { type FoundTask, projectTasks } from './task-find.ts';
 import { changeTask, type SettleChecks } from './task-move.ts';
 import { TaskNotFinishedError } from './task-open-work.ts';
@@ -40,24 +47,8 @@ export function describeSettled({ name, state, said }: SettledTask): string[] {
   return [`${name} ${now}`, ...said.map((line) => `  ${line}`)];
 }
 
-interface Answer {
-  readonly run: RunTime;
-  readonly verdict: Exclude<CheckVerdict, { kind: 'silent' }>;
-}
-
 const withoutAnswer = ({ passed, failed }: TaskCheck) =>
   passed === undefined && failed === undefined;
-
-/** The newest run that says anything about the check, or why none of them does. */
-function answerTo(check: TaskCheck, runs: readonly RunTime[]): Answer | string {
-  let why: string | null = null;
-  for (const run of runs.toReversed()) {
-    const verdict = judgeCheck(check, run);
-    if (verdict.kind !== 'silent') return { run, verdict };
-    if (verdict.why !== 'older-sources') why ??= verdict.why;
-  }
-  return why ?? 'no run of it has ended on sources that new';
-}
 
 /** The checks with their answers, and the items every run they waited for has proven. */
 function settling(
@@ -103,13 +94,95 @@ export interface SettleOptions {
 }
 
 /**
- * What a run tells at its end. A directory with no project, or one whose tasks cannot be read, has nobody to
- * tell: that is said by `devkit quality check` and by `devkit task settle`, and not by every run there.
+ * What a run tells at its end, to the tasks of the project it is kept under. `project` is the one the run was
+ * given by name: a run of a copy of the tree stands in a directory that has no tasks, or has a copy of them.
+ *
+ * A directory with no project, or one whose tasks cannot be read, has nobody to tell: that is said by `devkit
+ * quality check` and by `devkit task settle`, and not by every run there. A project that was named and that
+ * nobody finds is said (`task-project-not-found`).
  */
-export async function tellTaskChecks(options: SettleOptions): Promise<SettledTask[]> {
+export async function tellTaskChecks({
+  project,
+  ...options
+}: SettleOptions & { readonly project?: string }): Promise<string[]> {
+  const cwd = await taskDirectory(options.cwd, project);
   // tolerates: a project that cannot be read; its own check names it.
-  const tasks = await projectTasks(options.cwd, ['in-progress']).catch(() => []);
-  return tasks.length === 0 ? [] : settleTaskChecks(options);
+  const tasks = await projectTasks(cwd, OPEN_STAGES).catch(() => []);
+  if (tasks.length === 0) return [];
+  return [
+    ...(await settleTaskChecks({ ...options, cwd })).flatMap(describeSettled),
+    ...(await settleCheckLists({ ...options, cwd })).flatMap(describeSettledList),
+  ];
+}
+
+const OPEN_STAGES = ['in-progress', 'planned', 'inbox'] as const;
+
+/** Write what the ended runs say into the common lists of the project (`check-list.ts`). */
+export async function settleCheckLists(options: SettleOptions): Promise<SettledList[]> {
+  const { cwd, environment, label } = options;
+  const runsOf = await runsReader(options);
+  const settled: SettledList[] = [];
+  for (const list of await projectTasks(cwd, OPEN_STAGES)) {
+    if ((list.card.progress?.acceptance.total ?? 0) === 0) continue;
+    const { zone } = await resolveDocumentStampZone({
+      file: list.absolute,
+      governing: await documentPassportAt(list.absolute),
+      environment,
+    });
+    const said = await settleCheckList(list, {
+      runsOf,
+      saidOf: saidIn(zone),
+      environment,
+      cwd,
+      label,
+    });
+    if (said !== null) settled.push(said);
+  }
+  return settled;
+}
+
+/** The runs of a check, each label read once. */
+async function runsReader({ cwd, progressRoot }: SettleOptions) {
+  const own = (await describeProject(cwd)).project;
+  const kept = new Map<string, RunTime[]>();
+  return async (check: TaskCheck): Promise<RunTime[]> => {
+    const key = { label: check.run, project: check.project ?? own };
+    const name = JSON.stringify(key);
+    const known = kept.get(name);
+    if (known !== undefined) return known;
+    const runs = (await readRuns(progressRoot, { key })).flatMap((read) => read.runs);
+    kept.set(name, runs);
+    return runs;
+  };
+}
+
+/** A run and what it said, as the evidence of an item. */
+const saidIn =
+  (zone: string): SaidOf =>
+  ({ run }, kind, parts, runs) =>
+    [
+      `\`${run}\`${parts.length === 0 ? '' : ` (${parts.join(', ')})`} ${kind}`,
+      documentStamp(new Date(runs[0]?.finishedAt ?? 0), zone),
+      ...runs.map(({ id }) => `\`${id}\``),
+    ].join(', ');
+
+/** Where the tasks of the project of a run are: where the machine keeps the project, else where the run stands. */
+async function taskDirectory(cwd: string, named: string | undefined): Promise<string> {
+  // tolerates: a directory of no project; the run may have named one.
+  const here = await describeProject(cwd).catch(() => null);
+  const project = named ?? here?.project ?? null;
+  if (project === null) return cwd;
+  // tolerates: a machine whose folders cannot be asked; the directory of the run is left.
+  const machine = await describeMachineProjects({ near: [cwd] }).catch(() => null);
+  const kept =
+    machine?.status === 'found'
+      ? machine.projects.find((one) => one.project === project)
+      : undefined;
+  if (kept !== undefined) return kept.dir;
+  if (here?.project === project) return cwd;
+  throw new Error(
+    `task-project-not-found: ${project} is not in ${cwd}, and ${machine?.status === 'found' ? `${machine.folder} has no checkout of it` : (machine?.detail ?? 'the projects of this machine cannot be read')}`,
+  );
 }
 
 /**
@@ -126,19 +199,7 @@ export async function settleTaskChecks(options: SettleOptions): Promise<SettledT
     ),
   );
   if (waiting.length === 0) return [];
-  const own = (await describeProject(cwd)).project;
-  const kept = new Map<string, RunTime[]>();
-  const runsOf = async (check: TaskCheck): Promise<RunTime[]> => {
-    const key = { label: check.run, project: check.project ?? own };
-    const name = JSON.stringify(key);
-    const known = kept.get(name);
-    if (known !== undefined) return known;
-    const runs = (await readRuns(options.progressRoot, { key })).flatMap(
-      (read) => read.runs,
-    );
-    kept.set(name, runs);
-    return runs;
-  };
+  const runsOf = await runsReader(options);
   const settled: SettledTask[] = [];
   for (const task of waiting) settled.push(await settleTask(task, runsOf, options));
   return settled;
@@ -157,18 +218,13 @@ async function settleTask(
   const said: string[] = [];
   const answers = new Map<string, { failed: string } | { passed: string }>();
   for (const check of card.checkedBy.filter(withoutAnswer)) {
-    const answer = answerTo(check, await runsOf(check));
-    if (typeof answer === 'string') {
-      said.push(`${check.run}: ${answer}`);
+    const { verdict, runs } = answerCheck(check, await runsOf(check));
+    if (verdict.kind === 'silent' || runs.length === 0) {
+      said.push(`${check.run}: ${verdict.kind === 'silent' ? verdict.why : ''}`);
       continue;
     }
-    const { run, verdict } = answer;
     const parts = verdict.kind === 'failed' ? verdict.parts : (check.parts ?? []);
-    const text = [
-      `\`${check.run}\`${parts.length === 0 ? '' : ` (${parts.join(', ')})`} ${verdict.kind}`,
-      documentStamp(new Date(run.finishedAt), zone),
-      `\`${run.id}\``,
-    ].join(', ');
+    const text = saidIn(zone)(check, verdict.kind, parts, runs);
     said.push(text);
     answers.set(
       JSON.stringify(check),

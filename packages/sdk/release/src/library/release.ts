@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import type { BatchWithList } from '../../../quality/src/check-list-batch.ts';
 import type { Actor } from '../../../src/actor.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import type { ReleaseAttemptNumber } from '../../../src/release-observability.ts';
 import { releaseRunEnvironment } from '../../../src/run-record.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
@@ -95,6 +97,22 @@ export async function resolveLibraryTags(
   return resolved;
 }
 
+/** What the common list of an open batch of this repository still owes, read only when a tag is made. */
+async function batchRefusal(
+  context: ReleaseContext,
+  { batches, progressRoot }: LibraryStageSeams,
+): Promise<string | null> {
+  // load-on-demand: the readers of tasks are needed by the tag stage alone, not by every release command.
+  const { commonListRefusal } = await loadOnDemand(
+    () => import('../../../quality/src/check-list-batch.ts'),
+  );
+  return await commonListRefusal(context.root, {
+    ...(batches === undefined ? {} : { batches }),
+    ...(progressRoot === undefined ? {} : { progressRoot }),
+    say: context.say,
+  });
+}
+
 /** What a stage takes from the world beside the declaration: the seams its tests replace. */
 export interface LibraryStageSeams {
   /** The message of the release commit, for the candidate of an uncommitted tree. */
@@ -115,6 +133,8 @@ export interface LibraryStageSeams {
   verifyNpm?: typeof verifyTrustedNpmPackages;
   /** Explicit run-progress root for isolated tests observing `kind: 'wait'` records. */
   progressRoot?: string;
+  /** The open batches of the node; those of this machine by default. */
+  batches?: readonly BatchWithList[];
   /** Environment used to resolve progress store and actor. */
   environment?: Readonly<Record<string, string | undefined>>;
 }
@@ -221,11 +241,9 @@ export async function runLibraryStage(
         ? {}
         : { retryPollMs: resolvedSeams.retryPollMs }),
       ...(resolvedSeams.now === undefined ? {} : { now: resolvedSeams.now }),
-      ...(tagRefusal === undefined
-        ? {}
-        : {
-            refusal: () => tagRefusal({ root: context.root, version: context.version }),
-          }),
+      refusal: async () =>
+        (await tagRefusal?.({ root: context.root, version: context.version })) ??
+        (await batchRefusal(context, resolvedSeams)),
     });
   }
   if (planned.kind === 'push')
@@ -334,6 +352,7 @@ export async function runLibraryRelease(
         sha,
         previousSha,
         projectId: declaration.journal.projectId,
+        ...(input.report === undefined ? {} : { report: input.report }),
       });
     } catch {
       // tolerates: fail-open automatic work-item collection never stops a library publication
@@ -383,6 +402,7 @@ export async function runLibraryRelease(
     sha,
     tag: tag ?? null,
     stages: stages.map((stage) => stage.name),
+    publishStage: publicReleaseStageKind,
     releaseContent,
     actor,
     ...(attemptNumber === undefined ? {} : { attemptNumber }),

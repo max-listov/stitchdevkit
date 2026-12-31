@@ -15,6 +15,7 @@ interface FoldedPublicationAttempt {
   invocationId: string;
   state: string;
   attemptNumber?: number;
+  published: boolean;
   firstSequence: number;
 }
 
@@ -78,6 +79,9 @@ export async function resolveNextPublicationAttemptNumber(input: {
         invocationId: record.invocationId,
         state,
         ...(attemptNumber === undefined ? {} : { attemptNumber }),
+        published:
+          existing?.published === true ||
+          typeof Reflect.get(record.payload, 'publishedAt') === 'string',
         firstSequence:
           existing === undefined ? sequence : Math.min(existing.firstSequence, sequence),
       });
@@ -100,7 +104,8 @@ export async function resolveNextPublicationAttemptNumber(input: {
     for (let index = ordered.length - 1; index >= 0; index -= 1) {
       const entry = ordered[index];
       if (!entry) continue;
-      if (entry.state === 'verified') {
+      /* A release whose version came out and whose last part never ran is no failed try of the next one. */
+      if (entry.state === 'verified' || (entry.published && entry.state !== 'failed')) {
         sawVerified = true;
         break;
       }

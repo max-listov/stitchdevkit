@@ -41,6 +41,7 @@ function run(
     }) as const;
   return {
     schema: 'run-time/v1',
+    repository: null,
     id: crypto.randomUUID(),
     parentId: null,
     releaseId: null,
@@ -298,8 +299,8 @@ test('the command shows the last runs of a label, or every label', async () => {
     '2026-12-01 12:00Z  -           51.0 s      passed   -   build 40.0 s, send 11.0 s',
   ]);
   expect((await ask()).out).toEqual([
-    'label    project  runs  usual   last        ended',
-    'deliver  example  4     51.5 s  3 min 40 s  2026-12-01 13:03Z',
+    'label    project  repository  runs  usual   last        ended',
+    'deliver  example  -           4     51.5 s  3 min 40 s  2026-12-01 13:03Z',
   ]);
   const json = await ask('--label', 'deliver', '--json');
   expect(JSON.parse(json.out.join(''))).toMatchObject({
@@ -310,4 +311,47 @@ test('the command shows the last runs of a label, or every label', async () => {
     'no finished run is kept for nobody of example; --all-projects looks beyond it',
   ]);
   expect((await ask('--limit', 'many')).code).toBe(64);
+});
+
+test('two repositories of a project have a usual time each', async () => {
+  const folder = await tempRoot('run-repositories-');
+  const root = path.join(folder, 'run-progress');
+  const inRepository = async (name: string) => {
+    const cwd = path.join(folder, name, 'packages/one');
+    await mkdir(cwd, { recursive: true });
+    await writeFile(
+      path.join(folder, name, '.passport.json'),
+      JSON.stringify({ identity: { repositoryId: `owner/${name}`, project: 'example' } }),
+    );
+    return cwd;
+  };
+  const [large, small] = await Promise.all(['shop', 'shop-dev'].map(inRepository));
+  /* Kept before a repository was written down. */
+  await keepRunTime(root, run(0, { build: 80, send: 10 }), 'private');
+  for (const index of [1, 2, 3])
+    await keepRunTime(
+      root,
+      run(index, { build: 80, send: 10 }, { cwd: large }),
+      'private',
+    );
+  for (const index of [4, 5, 6, 7])
+    await keepRunTime(root, run(index, { build: 5, send: 1 }, { cwd: small }), 'private');
+  const last = run(8, { build: 82, send: 10 }, { cwd: large });
+  const { runs } = await keepRunTime(root, last, 'private');
+  expect(runs.at(-1)?.repository).toBe('owner/shop');
+  expect(describeRunTime(runs, last.id)).toBe(
+    'run time: 1 min 32 s, usually 1 min 30 s (median of 3 runs)',
+  );
+  const histories = await readNodeRunHistory({ progressRoot: root, label: 'deliver' });
+  expect(
+    histories.map(({ repository, totalRuns, usual }) => [
+      repository,
+      totalRuns,
+      usual?.durationMs ?? null,
+    ]),
+  ).toEqual([
+    ['owner/shop', 4, 90_000],
+    ['owner/shop-dev', 4, 6_000],
+    [null, 1, null],
+  ]);
 });

@@ -538,6 +538,7 @@ export {
   type VerifiedReleaseReceiptReadResult,
   VerifiedReleaseReceiptReadResultSchema,
 } from './release/verified-release-receipt-contract.ts';
+export type { NodeReleaseCommit } from './release-history/commit-contract.ts';
 export {
   MAX_RELEASE_PAGE,
   NODE_RELEASE_HISTORY_READ,
@@ -550,6 +551,19 @@ export {
   type NodeReleaseSummary,
   NodeReleaseSummarySchema,
 } from './release-history/contract.ts';
+export type { ReleaseFailureNote } from './release-history/failure-note-contract.ts';
+export {
+  NODE_RELEASE_NEWS_SCHEMA_ID,
+  type NodeReleaseNews,
+  NodeReleaseNewsSchema,
+  type ReleaseNewsReading,
+  readReleaseNews,
+} from './release-history/news-contract.ts';
+export type { PackageUse, PackageUses } from './release-history/package-uses-contract.ts';
+export type {
+  UpcomingRelease,
+  UpcomingReleases,
+} from './release-history/upcoming-contract.ts';
 export {
   CI_RUN_ACTIVE_CACHE_TTL_MS,
   CI_RUN_COMPLETED_CACHE_TTL_MS,

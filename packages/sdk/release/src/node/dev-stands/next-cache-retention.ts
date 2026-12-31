@@ -13,9 +13,8 @@ import {
   type DevStandRoleObservation,
   type NodeDevStandDeclaration,
 } from './contract.ts';
+import { evaluateNextBuildGuard } from './next-build-guard.ts';
 import {
-  type DiscoveredNextCacheTarget,
-  discoverNextCacheTargets,
   evaluateNextCacheLiveness,
   instantOfNs,
   isExpiredAt,
@@ -32,7 +31,12 @@ import {
   DevStandNextCachePlanSchema,
 } from './next-cache-schema.ts';
 import {
+  type DiscoveredNextCacheTarget,
+  discoverNextCacheTargets,
+} from './next-output-discovery.ts';
+import {
   discoverNodeDevStands,
+  isStandPermanent,
   readDevStandsState,
   resolveDevStandsStateRoot,
 } from './policy-store.ts';
@@ -78,21 +82,37 @@ function owningRolesForAppDir(
 
 export function evaluateRoleAndPauseGuards(input: {
   stand: NodeDevStandDeclaration;
-  appDirPath: string;
+  permanent: boolean;
+  target: Pick<DiscoveredNextCacheTarget, 'appDirPath' | 'kind' | 'relativePath'>;
   observations: readonly DevStandRoleObservation[];
   pausedUnits: ReadonlySet<string> | null;
 }): Extract<
   DevStandNextCacheEntryRefusal,
-  'stand-running' | 'stand-status-unknown' | 'memory-paused' | 'activity-unavailable'
+  | 'stand-running'
+  | 'stand-status-unknown'
+  | 'stand-awake'
+  | 'needed-to-start'
+  | 'memory-paused'
+  | 'activity-unavailable'
 > | null {
-  const owning = owningRolesForAppDir(input.stand, input.appDirPath);
-  if (owning.length === 0) return null;
+  const owning = owningRolesForAppDir(input.stand, input.target.appDirPath);
   const byId = new Map(input.observations.map((obs) => [obs.id, obs]));
   for (const role of owning) {
     const obs = byId.get(role.id);
     if (!obs || obs.status === 'unknown') return 'stand-status-unknown';
     if (obs.status === 'running') return 'stand-running';
   }
+  if (input.target.kind === 'next-build') {
+    const refusal = evaluateNextBuildGuard({
+      stand: input.stand,
+      permanent: input.permanent,
+      owningRoles: owning,
+      observations: input.observations,
+      relativePath: input.target.relativePath,
+    });
+    if (refusal !== null) return refusal;
+  }
+  if (owning.length === 0) return null;
   if (input.pausedUnits === null) return 'activity-unavailable';
   for (const role of owning) {
     if (input.pausedUnits.has(role.unit)) return 'memory-paused';
@@ -124,6 +144,7 @@ async function isStandLockOccupied(stateRoot: string, standId: string): Promise<
 
 async function planStandTarget(input: {
   stand: NodeDevStandDeclaration;
+  permanent: boolean;
   target: DiscoveredNextCacheTarget;
   observations: readonly DevStandRoleObservation[];
   pausedUnits: ReadonlySet<string> | null;
@@ -175,7 +196,8 @@ async function planStandTarget(input: {
 
   const roleRefusal = evaluateRoleAndPauseGuards({
     stand,
-    appDirPath: target.appDirPath,
+    permanent: input.permanent,
+    target,
     observations: input.observations,
     pausedUnits: input.pausedUnits,
   });
@@ -203,9 +225,23 @@ async function planStandTarget(input: {
   };
 }
 
+/** A build that stays gives the bytes of the directories listed inside it to their own entries. */
+function withoutCountingTwice(
+  entries: readonly DevStandNextCachePlanEntry[],
+): DevStandNextCachePlanEntry[] {
+  return entries.map((entry) => {
+    if (entry.kind !== 'next-build') return entry;
+    const inside = entries
+      .filter((other) => other.relativePath.startsWith(`${entry.relativePath}/`))
+      .reduce((sum, other) => sum + other.bytes, 0);
+    return { ...entry, bytes: Math.max(0, entry.bytes - inside) };
+  });
+}
+
 /**
- * Plans retention of `.next/dev` and `.next/diagnostics` caches across all discovered dev stands
- * and parking-policy checkouts without modifying any file or lock on disk.
+ * Plans retention of what Next.js left in all discovered dev stands and parking-policy checkouts
+ * without modifying any file or lock on disk. A build that goes takes everything inside it along,
+ * so its cache is not listed a second time.
  */
 export async function planDevStandNextCacheRetention(
   probes: DevStandNextCacheProbes = {},
@@ -236,7 +272,7 @@ export async function planDevStandNextCacheRetention(
     return cachedSamples;
   };
 
-  const entries: DevStandNextCachePlanEntry[] = [];
+  const planned: DevStandNextCachePlanEntry[] = [];
   for (const stand of config.stands) {
     const targets = await discoverNextCacheTargets(stand.projectRoot);
     if (targets.length === 0) continue;
@@ -248,29 +284,36 @@ export async function planDevStandNextCacheRetention(
       standActiveRunRefusal = 'active-run';
     }
     const observations = rolesByStand.get(stand.id) ?? [];
+    const goingBuilds: string[] = [];
+    const entries: DevStandNextCachePlanEntry[] = [];
     for (const target of targets) {
-      entries.push(
-        await planStandTarget({
-          stand,
-          target,
-          observations,
-          pausedUnits,
-          standLockOccupied,
-          standActiveRunRefusal,
-          pinned: activePinOf(stored[stand.id], nowMs) !== null,
-          processSamples,
-          nowMs,
-          maxAgeMs,
-        }),
-      );
+      if (goingBuilds.some((build) => target.absolutePath.startsWith(`${build}/`)))
+        continue;
+      const entry = await planStandTarget({
+        stand,
+        permanent: isStandPermanent(config, stand),
+        target,
+        observations,
+        pausedUnits,
+        standLockOccupied,
+        standActiveRunRefusal,
+        pinned: activePinOf(stored[stand.id], nowMs) !== null,
+        processSamples,
+        nowMs,
+        maxAgeMs,
+      });
+      if (target.kind === 'next-build' && entry.verdict === 'expired')
+        goingBuilds.push(target.absolutePath);
+      entries.push(entry);
     }
+    planned.push(...withoutCountingTwice(entries));
   }
 
   const body: Omit<DevStandNextCachePlan, 'planId'> = {
     schema: 'dev-stand-next-cache-plan/v1',
     plannedAt: new Date(nowMs).toISOString(),
     maxAgeMs,
-    entries,
+    entries: planned,
   };
   return DevStandNextCachePlanSchema.parse({ ...body, planId: canonicalDigest(body) });
 }

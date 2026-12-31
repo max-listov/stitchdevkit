@@ -12,6 +12,7 @@ import { fileSha256, fileSha256OrNull } from '../file-sha256.ts';
 import { isMissing } from '../fs-presence.ts';
 import { verifyInstalledRelease } from '../installed-release.ts';
 import { assertPackedPackageContract } from '../packed-package.ts';
+import { withSharedUmask } from '../shared-umask.ts';
 import { verifyDevKitSuite } from '../suite.ts';
 import { INSTALL_COMMAND_TIMEOUT_MS } from './budgets.ts';
 import { orderInstallRootsDeepestFirst } from './install-order.ts';
@@ -48,14 +49,16 @@ async function installDependencies(
    */
   await mkdir(temporary, { recursive: true });
   requireExitZero(
-    await runFiniteCommand({
-      argv,
-      cwd: root,
-      environment: ambientEnvironmentWithoutInspector({ BUN_TMPDIR: temporary }),
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
-      timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
-    }),
+    await withSharedUmask(() =>
+      runFiniteCommand({
+        argv,
+        cwd: root,
+        environment: ambientEnvironmentWithoutInspector({ BUN_TMPDIR: temporary }),
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
+        timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
+      }),
+    ),
     argv.join(' '),
   );
 }

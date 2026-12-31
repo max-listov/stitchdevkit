@@ -104,7 +104,8 @@ function refusePathKind(lockFile: string, cause: unknown): never {
  * A lock file outlives its holders, so it belongs to whichever user created it
  * first. A second user in the file's group can read it and cannot append, and
  * `flock` needs no write access: that taker locks through a read-only
- * descriptor and leaves the trace to the writers. Any other refusal is real.
+ * descriptor and leaves the trace to the writers. So does root in a service whose
+ * unit mounts the tree read-only, where the refusal is `EROFS`. Any other refusal is real.
  *
  * The creating process's umask would narrow the mode `open` applies (077 gives
  * 0600 and shuts the group out), so the owner sets the exact mode through its
@@ -131,7 +132,12 @@ function openLockFile(
     return { fd, writable: true };
   } catch (cause) {
     const code = errnoCodeOf(cause);
-    if (code === 'EACCES' || (preserveExisting && code === 'EEXIST'))
+    if (
+      code === 'EACCES' ||
+      /* Without the file there is nothing to open, and the read-only tree is the cause to name. */
+      (code === 'EROFS' && statSync(lockFile, { throwIfNoEntry: false })) ||
+      (preserveExisting && code === 'EEXIST')
+    )
       return { fd: openReadOnlyLockFile(lockFile), writable: false };
     return refusePathKind(lockFile, cause);
   }

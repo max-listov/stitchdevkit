@@ -7,6 +7,7 @@ import {
   labelPattern,
   labelWithColon,
 } from './document-vocabulary.ts';
+import { headerFieldEnd } from './header-field-lines.ts';
 import { parseTaskBody, type TaskBodyItem } from './task-body.ts';
 import type { TaskCheck } from './task-check.ts';
 import type { TaskWaitingOn } from './task-waiting-on.ts';
@@ -37,8 +38,7 @@ function withFieldLines(
   let at = header.findIndex((line) => line.startsWith(`${field}:`));
   let length = 0;
   if (at !== -1) {
-    length = 1;
-    while (/^(?:\s|- )/.test(header[at + length] ?? '')) length += 1;
+    length = headerFieldEnd(header, at) - at;
   } else {
     if (lines.length === 0) return source;
     at = placeField({ header, field, order });
@@ -161,6 +161,21 @@ export function taskItemOf(
   throw new Error(
     `${found.length === 0 ? 'task-item-not-found' : 'task-item-ambiguous'}: ${asked}\n${(found.length === 0 ? items : found).map(({ id, text }) => `  ${id} ${text}`).join('\n')}`,
   );
+}
+
+/** The text with these items without their boxes, as work that goes on in another task. */
+export function withMovedItems(
+  source: string,
+  moved: { readonly items: readonly string[]; readonly to: string },
+  vocabulary: DocumentVocabulary,
+): string {
+  const items = namedTaskItems(source, vocabulary);
+  const lines = source.split('\n');
+  for (const asked of moved.items) {
+    const { line, text } = taskItemOf(items, asked);
+    lines[line - 1] = `- ${labelWithColon(vocabulary, 'moved')} ${text} → ${moved.to}`;
+  }
+  return lines.join('\n');
 }
 
 /** The text with each named item ticked and its evidence written under it, under the label its list owes. */

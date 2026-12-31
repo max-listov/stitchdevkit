@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { BUN_LOCKFILE_MAX_BYTES, parseBunLockText } from './bun-lockfile.ts';
@@ -25,6 +24,7 @@ import { escapeRegExp } from './dev-sdk/contract.ts';
 import { lstatOrNull } from './fs-presence.ts';
 import { isLegacyPackageSpec } from './legacy-consumer-forms.ts';
 import { PREVIEW_SHORT_HASH_LENGTH } from './package-preview-contract.ts';
+import { writeProjectFile } from './project-file.ts';
 
 /*
  * A previewed package reaches a consumer twice: directly, through the manifests that declare it,
@@ -165,7 +165,7 @@ export async function pinOverride(
   const text = await readFile(file, 'utf8');
   const parsed = JsonObjectSchema.parse(JSON.parse(text));
   const overrides = JsonObjectSchema.optional().parse(parsed.overrides) ?? {};
-  await writeFileAtomic(
+  await writeProjectFile(
     file,
     updateManifestDependencySpec({
       text,
@@ -197,14 +197,17 @@ export async function unpinOverrideMatching(
   if (!confirm) return true;
   const updated = removeJsonProperty(text, [field, name], 1);
   if (updated === null) return false;
-  await writeFileAtomic(file, updated);
+  await writeProjectFile(file, updated);
   return true;
 }
+
+const FIXTURE_FOLDER = /(?:^|\/)(?:fixtures?|__fixtures__)\//;
 
 /**
  * Whether something installs `file`: the root, a workspace member, the release runner's own folder
  * (new ones have no lockfile yet), or a folder with a lockfile of its own. Any other `package.json`
- * is a file that happens to be named so, such as a template another program copies elsewhere.
+ * is a file that happens to be named so, such as a template another program copies elsewhere. In a
+ * folder of fixtures a lockfile proves nothing: it is what a test reads, and rewriting it breaks the test.
  */
 async function isInstalled(root: string, file: string): Promise<boolean> {
   const directory = path.dirname(file);
@@ -213,8 +216,9 @@ async function isInstalled(root: string, file: string): Promise<boolean> {
     CANONICAL_RELEASE_BOUNDARY_MANIFESTS.has(relativePosix(root, file))
   )
     return true;
-  for (const lock of ['bun.lock', 'bun.lockb'])
-    if ((await lstatOrNull(path.join(directory, lock))) !== null) return true;
+  if (!FIXTURE_FOLDER.test(relativePosix(root, file)))
+    for (const lock of ['bun.lock', 'bun.lockb'])
+      if ((await lstatOrNull(path.join(directory, lock))) !== null) return true;
   const { packageRoots } = await resolveConsumerInstallRoots(root, [file]);
   return packageRoots.get(file) !== directory;
 }

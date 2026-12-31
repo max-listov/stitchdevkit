@@ -27,6 +27,11 @@ const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
   { id: 'node-target-log-read', version: 1 },
   { id: 'node-route-logs-read', version: 1 },
   { id: 'node-release-history-read', version: 1 },
+  /* What the history is asked beside its releases: `failureNotes`, `upcoming`, `packages` and the `logs` of one. */
+  { id: 'release-failure-notes', version: 1 },
+  { id: 'release-upcoming', version: 1 },
+  { id: 'release-packages', version: 1 },
+  { id: 'release-logs', version: 1 },
   { id: 'host-apps-snapshot', version: 4 },
   { id: 'host-app-failure-read', version: 1 },
   { id: 'host-apps-presentation-asset-read', version: 1 },
@@ -37,6 +42,21 @@ const NODE_CONTRACT_CAPABILITIES: readonly { id: string; version: number }[] = [
   { id: 'snapshot-gzip', version: 1 },
   { id: 'ignored-fields', version: 1 },
 ];
+
+/** A node tells its releases by itself only where its profile names the topic and the socket it goes out on. */
+function contractCapabilities(
+  profile: HostAppsProfile | null,
+): { id: string; version: number }[] {
+  const transport = profile?.releaseLifecycleTransport;
+  const isTelling =
+    profile?.releaseLifecycleTopic !== undefined &&
+    transport !== undefined &&
+    'socketPath' in transport;
+  return [
+    ...NODE_CONTRACT_CAPABILITIES.map((capability) => ({ ...capability })),
+    ...(isTelling ? [{ id: 'node-release-news', version: 1 }] : []),
+  ];
+}
 
 export interface SnapshotContext {
   readonly profileFile?: string;
@@ -205,7 +225,7 @@ export async function buildNodeSection(
     platform,
     arch: process.arch,
     supervisor,
-    capabilities: NODE_CONTRACT_CAPABILITIES.map((cap) => ({ ...cap })),
+    capabilities: contractCapabilities(context.profile),
     limits: {
       maxConcurrentReads: context.maxConcurrentReads,
       maxWaitingReads: context.maxWaitingReads,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { admitRun, describeRunAdmission, releaseRun } from '../src/run/admission.ts';
@@ -85,6 +85,30 @@ describe('a node admits the runs it declared and no more', () => {
         readProcessIdentity: (pid) => fixtureIdentity(root, pid),
       }),
     ).toMatchObject({ status: 'admitted' });
+  });
+
+  test('a run that asks and changes nobody leaves the registry as it is', async () => {
+    const root = await stateRoot();
+    const ask = (pid: number) =>
+      admitRun({
+        stateRoot: root,
+        concurrentRuns: 1,
+        label: 'gates',
+        pid,
+        probeOwner: probeWhere((one) => one === 4_001 || one === 4_002),
+        readProcessIdentity: (one) => fixtureIdentity(root, one),
+      });
+    const holder = await ask(4_001);
+    if (holder.status !== 'admitted') throw new Error('the first run was refused');
+    /* A write replaces the file, so another one would have another inode. */
+    const written = await stat(runAdmissionsFile(root), { bigint: true });
+    for (let turn = 0; turn < 3; turn += 1)
+      expect(await ask(4_002)).toMatchObject({ status: 'refused' });
+    const left = await stat(runAdmissionsFile(root), { bigint: true });
+    expect([left.ino, left.mtimeNs]).toEqual([written.ino, written.mtimeNs]);
+
+    await releaseRun({ stateRoot: root, admissionId: holder.admissionId });
+    expect((await readRunAdmissions(root)).admissions).toEqual([]);
   });
 
   test('a run that died without releasing does not hold a place forever', async () => {

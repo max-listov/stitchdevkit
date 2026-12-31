@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { thisAccountName } from '../../src/this-account.ts';
 import { ReleaseObservationIdentitySchema } from '../src/contract/observation.ts';
 import { RuntimeRouteSchema } from '../src/contract/routing.ts';
 import { installActivationRoutes } from '../src/engine/stages/activate-routes.ts';
@@ -60,7 +60,7 @@ server {
   const file = path.join(root, 'nginx.conf');
   await writeFile(
     file,
-    `${process.getuid?.() === 0 ? `user ${os.userInfo().username};` : ''} pid ${pid}; error_log ${root}/error.log notice; events {} http { access_log off; client_body_temp_path ${root}/body; proxy_temp_path ${root}/proxy; fastcgi_temp_path ${root}/fastcgi; uwsgi_temp_path ${root}/uwsgi; scgi_temp_path ${root}/scgi; include ${enabled}/*.conf; include ${includeRoot}/*.conf; }\n`,
+    `${process.getuid?.() === 0 ? `user ${thisAccountName()};` : ''} pid ${pid}; error_log ${root}/error.log notice; events {} http { access_log off; client_body_temp_path ${root}/body; proxy_temp_path ${root}/proxy; fastcgi_temp_path ${root}/fastcgi; uwsgi_temp_path ${root}/uwsgi; scgi_temp_path ${root}/scgi; include ${enabled}/*.conf; include ${includeRoot}/*.conf; }\n`,
   );
   const executable = Bun.which('nginx', { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' });
   if (!executable) throw new Error('native nginx fixture executable unavailable');

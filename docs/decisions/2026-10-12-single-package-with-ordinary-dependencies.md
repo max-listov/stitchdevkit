@@ -2,9 +2,9 @@
 title: One SDK package with ordinary dependencies
 description: The package manager installs the SDK graph; self-containment is kept by the executable outputs.
 type: decision
-status: active
+status: accepted
 created: 2026-10-12 11:04 +07:00
-updated: 2026-11-24 22:44 +08:00
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # Decision

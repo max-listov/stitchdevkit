@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createManagedFileBoundary, ManagedFileError } from 'stitchkit/files';
 import { z } from 'zod';
+import { createPathWatch } from '../../../../src/path-watch.ts';
 import { NodeUpdateRefusal } from './refusal.ts';
 
 export const NodeUpdateCancellationSchema = z.strictObject({
@@ -28,8 +29,10 @@ export async function watchNodeUpdateCancellation(file: string) {
     maxReadBytes: 256,
   });
   let reading = false;
+  let again = false;
   let disposed = false;
-  const poll = async () => {
+  const read = async () => {
+    if (reading) again = true;
     if (reading || disposed || controller.signal.aborted) return;
     reading = true;
     try {
@@ -47,18 +50,22 @@ export async function watchNodeUpdateCancellation(file: string) {
         controller.abort(error);
     } finally {
       reading = false;
+      if (again) {
+        again = false;
+        void read();
+      }
     }
   };
-  await poll();
-  const timer = setInterval(() => {
-    void poll();
-  }, 50);
-  timer.unref();
+  /* The updater writes the request once; what it wrote before the watch stood is read after it. */
+  const watch = createPathWatch(() => void read());
+  void watch.failed.then((error) => controller.abort(error));
+  await watch.update([{ path: file }]);
+  await read();
   return {
     signal: controller.signal,
     dispose() {
       disposed = true;
-      clearInterval(timer);
+      watch.close();
     },
   };
 }

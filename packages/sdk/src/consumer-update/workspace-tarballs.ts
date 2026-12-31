@@ -5,6 +5,7 @@ import { readBoundedRegularFileOrNull } from '../bounded-file.ts';
 import { type CommandEnvironment, runFiniteCommand } from '../command.ts';
 import { workspaceManifestFiles } from '../consumer-install-roots.ts';
 import { statOrNull } from '../fs-presence.ts';
+import { withSharedUmask } from '../shared-umask.ts';
 import { INSTALL_COMMAND_TIMEOUT_MS } from './budgets.ts';
 import { assertConsumerPath } from './paths.ts';
 import { PackageSectionsSchema } from './schemas.ts';
@@ -136,15 +137,17 @@ export async function warmWorkspaceTarballCache(input: {
      * dependencies, after Bun has already extracted every local tarball into its cache; the
      * subsequent real `bun install` in `installRoot` enforces the full resolution exit status.
      */
-    await runFiniteCommand({
-      argv,
-      cwd: warmupDir,
-      environment: input.environment,
-      descendants: 'terminate-after-leader',
-      output: { capture: { maxBytes: WARMUP_OUTPUT_MAX_BYTES } },
-      timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
+    await withSharedUmask(() =>
+      runFiniteCommand({
+        argv,
+        cwd: warmupDir,
+        environment: input.environment,
+        descendants: 'terminate-after-leader',
+        output: { capture: { maxBytes: WARMUP_OUTPUT_MAX_BYTES } },
+        timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
+        ...(input.signal ? { signal: input.signal } : {}),
+      }),
+    );
     return tarballs;
   } finally {
     await rm(warmupDir, { recursive: true, force: true });

@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
+import type { EncodedIndexRecords } from '../release/index-codec.ts';
 import { indexFile } from './release-identity.ts';
 import { MAX_INDEX_BYTES, readState } from './release-state.ts';
 import type { IndexState } from './release-state-schema.ts';
@@ -36,10 +37,14 @@ interface CachedObservationIndexEntry {
   readonly statKey: string;
   readonly state: IndexState;
   readonly unknownKeys: readonly string[];
+  /** `source-evidence` as it stood when every retained event had its evidence there; `null` when one had not. */
+  readonly settledEvidenceKey: string | null;
   readonly lastReconcileQuietSnapshot: ReconcileQuietSnapshot | null;
 }
 
 export interface ObservationIndexStateCache {
+  /** The text of the records this process wrote, for `writeState`. */
+  readonly encodedRecords: EncodedIndexRecords;
   loadForRead(stateRoot: string): Promise<{ state: IndexState; unknownKeys: string[] }>;
   checkQuietReconcile(input: {
     stateRoot: string;
@@ -50,11 +55,23 @@ export interface ObservationIndexStateCache {
     unknownKeys: string[];
     snapshot: ReconcileQuietSnapshot;
   } | null>;
+  /**
+   * The state a pass may change, when the index and its evidence are still what this process left: a copy as deep
+   * as a pass writes, so a reader that holds the cached one goes on reading it. `null` when the files are to be read.
+   */
+  takeForReconcile(stateRoot: string): Promise<{
+    state: IndexState;
+    unknownKeys: string[];
+    acceptedProjections: null;
+  } | null>;
   invalidate(): void;
   storeAfterPersist(input: {
     stateRoot: string;
     state: IndexState;
     unknownKeys: readonly string[];
+    settledEvidenceKey?: string | null;
+    /** The state has the records the cache had before `invalidate()`: what was known of their evidence still holds. */
+    sameRecords?: true;
     quietSnapshot?: Omit<ReconcileQuietSnapshot, 'indexStatKey'> | null;
   }): Promise<void>;
   storeAfterReconcile(input: {
@@ -262,6 +279,7 @@ async function isAvailableSourceArtifact(
  */
 export function createObservationIndexStateCache(): ObservationIndexStateCache {
   let cached: CachedObservationIndexEntry | null = null;
+  let settledBefore: string | null = null;
   const availableEvidenceStatKeys = new Map<string, string>();
 
   const storeAfterPersist: ObservationIndexStateCache['storeAfterPersist'] = async (
@@ -276,6 +294,9 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
       statKey,
       state: input.state,
       unknownKeys: [...input.unknownKeys],
+      settledEvidenceKey: input.sameRecords
+        ? settledBefore
+        : (input.settledEvidenceKey ?? null),
       lastReconcileQuietSnapshot: input.quietSnapshot
         ? { ...input.quietSnapshot, indexStatKey: statKey }
         : null,
@@ -336,6 +357,8 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
     };
 
   return {
+    encodedRecords: new WeakMap(),
+
     async loadForRead(stateRoot) {
       const statKey = await indexFileStatKey(stateRoot);
       if (statKey !== null && cached !== null && cached.statKey === statKey) {
@@ -352,6 +375,7 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
             statKey,
             state: loaded.state,
             unknownKeys: [...loaded.unknownKeys],
+            settledEvidenceKey: null,
             lastReconcileQuietSnapshot: null,
           };
         } else {
@@ -417,7 +441,34 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
       };
     },
 
+    async takeForReconcile(stateRoot) {
+      if (cached === null || cached.settledEvidenceKey === null) return null;
+      const { settledEvidenceKey, state, statKey, unknownKeys } = cached;
+      const [indexKeyNow, evidenceKeyNow] = await Promise.all([
+        indexFileStatKey(stateRoot),
+        sourceEvidenceStatKey(stateRoot),
+      ]);
+      if (indexKeyNow !== statKey || evidenceKeyNow !== settledEvidenceKey) return null;
+      return {
+        state: {
+          ...state,
+          records: [...state.records],
+          checkpoints: Object.fromEntries(
+            Object.entries(state.checkpoints).map(([key, checkpoint]) => [
+              key,
+              { ...checkpoint },
+            ]),
+          ),
+          expiredCursors: [...state.expiredCursors],
+          expiredReferences: [...state.expiredReferences],
+        },
+        unknownKeys: [...unknownKeys],
+        acceptedProjections: null,
+      };
+    },
+
     invalidate() {
+      settledBefore = cached?.settledEvidenceKey ?? null;
       cached = null;
     },
 
@@ -425,31 +476,31 @@ export function createObservationIndexStateCache(): ObservationIndexStateCache {
 
     async storeAfterReconcile(input) {
       let quietSnapshot: Omit<ReconcileQuietSnapshot, 'indexStatKey'> | null = null;
+      const [postSourceEvidenceStatKey, uncaptured] = await Promise.all([
+        sourceEvidenceStatKey(input.stateRoot),
+        hasUncapturedSourceEvidence(input.stateRoot, input.state),
+      ]);
       if (
         input.eligible &&
         input.catalogStatKey !== null &&
-        input.cutoverSignature !== null
+        input.cutoverSignature !== null &&
+        postSourceEvidenceStatKey !== null
       ) {
-        const [postSourceEvidenceStatKey, uncaptured] = await Promise.all([
-          sourceEvidenceStatKey(input.stateRoot),
-          hasUncapturedSourceEvidence(input.stateRoot, input.state),
-        ]);
-        if (postSourceEvidenceStatKey !== null) {
-          quietSnapshot = {
-            catalogStatKey: input.catalogStatKey,
-            cutoverSignature: input.cutoverSignature,
-            sourceEvidenceStatKey: postSourceEvidenceStatKey,
-            hasUncapturedSourceEvidence: uncaptured,
-            sourceJournalFingerprints: input.sourceJournalFingerprints,
-            catalogRevision: input.catalogRevision,
-            inspectedSources: input.inspectedSources,
-          };
-        }
+        quietSnapshot = {
+          catalogStatKey: input.catalogStatKey,
+          cutoverSignature: input.cutoverSignature,
+          sourceEvidenceStatKey: postSourceEvidenceStatKey,
+          hasUncapturedSourceEvidence: uncaptured,
+          sourceJournalFingerprints: input.sourceJournalFingerprints,
+          catalogRevision: input.catalogRevision,
+          inspectedSources: input.inspectedSources,
+        };
       }
       await storeAfterPersist({
         stateRoot: input.stateRoot,
         state: input.state,
         unknownKeys: input.unknownKeys,
+        settledEvidenceKey: uncaptured ? null : postSourceEvidenceStatKey,
         quietSnapshot,
       });
     },

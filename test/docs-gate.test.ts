@@ -416,16 +416,16 @@ describe('the research pass', () => {
     );
     await research(
       root,
-      '2026-09-14-concluded.md',
-      '---\ntitle: New\ndescription: d\ntype: research\nkind: question\nstatus: concluded\nquestion: does it hold\ncreated: 2026-09-14\nupdated: 2026-09-14\n---',
+      '2026-09-14-completed.md',
+      '---\ntitle: New\ndescription: d\ntype: research\nkind: question\nstatus: completed\nquestion: does it hold\ncreated: 2026-09-14\nupdated: 2026-09-14\n---',
     );
     const pass = await researchPass({ root, backlogRoot: root });
     /* The historical document is still only counted; the new one is judged. */
     expect(pass.failures.map((failure) => failure.file)).toEqual([
-      'docs/research/2026-09-14-concluded.md',
+      'docs/research/2026-09-14-completed.md',
     ]);
     expect(pass.failures[0]?.detail).toMatch(
-      /verdict: a concluded document owes a verdict/,
+      /verdict: a completed document owes a verdict/,
     );
     expect(pass.notes[0]).toMatch(/1 predate the form/);
   });

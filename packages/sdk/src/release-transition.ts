@@ -48,9 +48,6 @@ export const ReleaseTransitionStageSchema = z.enum([
   'failed',
 ]);
 
-/** The project chooses what may become public; no source is selected implicitly. */
-export const ReleasePublicSummarySourceSchema = z.enum(['commit-subject', 'none']);
-
 /** Missing evidence and an intentionally omitted summary are different facts. */
 export const ReleasePublicSummarySchema = z.discriminatedUnion('status', [
   z.strictObject({

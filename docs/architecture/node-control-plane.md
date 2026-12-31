@@ -4,7 +4,7 @@ description: Canonical model for node-local releases, immutable serving, environ
 type: architecture
 status: active
 created: 2026-08-23
-updated: 2026-12-26 13:58 +04:00
+updated: 2026-12-30 14:13 +04:00
 ---
 
 # Symmetric node control plane
@@ -209,7 +209,7 @@ that took `locks/<name>.lock` as a token lock (O_EXCL create, reclaim of a dead 
 release) and a `flock` taker are not excluded from each other while both live, and the token
 holder's reclaim or release can unlink a file a `flock` taker holds. The node therefore never
 lets the two generations act at once: the switch to a new generation waits for the previous one to
-have no process of its own.
+have no process of its own, except the [runs of its queue](#runs-pass-the-switch).
 
 Which code takes which lock, and from which generation that code arrives:
 
@@ -235,7 +235,8 @@ except the one it installs, judged by path, so a generation directory already re
 still counts: a process whose resolved executable (a replaced file counts) or any
 argument lies in such a generation directory under the library root. The updater and its parents
 are not counted, and neither is the main process of the resident read service, which the
-installer stops and starts itself; a job that service started is counted. The measurement runs
+installer stops and starts itself; a job that service started is counted. The runs of the node's
+queue are not counted either ([below](#runs-pass-the-switch)). The measurement runs
 before the candidate is built and again immediately before the switch, and waits up to sixty
 seconds, polling twice a second, for those processes to leave. A process still alive at the
 bound refuses the update with `node-update-previous-writers-alive: pids-<pid>-…` (the first
@@ -252,6 +253,24 @@ relaxed to get past them. Linux reads `/proc`; Darwin reads `ps` and takes the r
 launch agent. What stays with the operator: ending a long-lived process of a previous generation
 that nothing else will end, and consumers whose suite is older than the node generation (the
 last row above), which no step of the node's own update can drain.
+
+### Runs pass the switch
+
+A run that holds a place of the node or stands in line for one does not hold the update back, and
+neither does anything it started. It goes on in the version it was started in and keeps its place in
+the line.
+
+- **Its version is no protocol of its own.** The queue is shared by every DevKit on the node, the
+  versions the projects pin included. Those take the same kernel lock and write the same files, and the
+  update never waited for them.
+- **Its files stay.** A generation is not removed while a process runs from it
+  (`host-apps/generation-in-use.ts`), so a run whose turn comes after the switch can start its guard.
+- **Waiting for them would not end.** On a busy node the next run in line starts seconds after the one
+  before it, so a moment without a run never comes.
+
+A process is a run when the queue names it as a living holder or waiter, or when such a process
+started it. A queue that cannot be read excuses nobody, and the refusal says so. A process of the
+previous generation that no queue names is waited for as before.
 
 Shell holders cannot call the kernel primitive: the remote repair and recovery scripts take the
 deploy lock file with `flock(1)`, which is the same kernel lock, so the file name `.deploy.lock` is
@@ -392,10 +411,11 @@ the declaration `stitchdevkit.node-observation.json` that binds it. `node-plane-
 contains no descriptor body. The declaration binds the fixed Unix socket
 `/run/stitchdevkit/wire/node-observation.sock` and ingress `/v1/node-observation`.
 
-### A subscription, and why there is exactly one
+### A subscription to a worktree
 
-Every other operation on this service is a unary read: a question with a last byte.
-`worktree-observe` is a stream, and it exists because a consumer was paying for the
+The operations of this service are unary reads, questions with a last byte, except two streams:
+`worktree-observe`, described here, and `host-apps-log-follow`
+([Following a log](host-apps-operator.md#following-a-log)). `worktree-observe` exists because a consumer was paying for the
 absence of one — to show a live checkout on a remote node it ran `ssh <node> bash -s`
 every five seconds per open tree, walking `git ls-files` with a `stat` per file to
 build a fingerprint. That is a process, a handshake and a walk of the whole tree, five
@@ -417,8 +437,8 @@ Observation bounds are declared rather than assumed:
   somebody else's machine.
 - **How many subscriptions.** Eight per caller and eight per node, reserved before
   asynchronous admission and released on abort, failure, expiry or iterator return,
-  even when no frame was consumed. The descriptor admits sixteen requests so held
-  streams leave eight slots for independent unary reads. The caller reaches the owner
+  even when no frame was consumed. The descriptor admits 32 requests, so these eight and the
+  sixteen followed logs a node holds at most leave eight slots for independent unary reads. The caller reaches the owner
   as `serviceCaller(request)` of the Wire client, which the ingress attaches to the request it
   builds from the envelope; a request that did not come through the ingress carries no caller,
   whatever headers it carries, and is refused, because a bound that cannot be attributed is not a
@@ -428,15 +448,15 @@ Observation bounds are declared rather than assumed:
   uses synchronous directory enumeration per level and non-recursive watches; Git ignores
   prune generated/dependency trees, except parents of tracked files and explicitly
   requested witnesses. New directories and ignore/index changes trigger coalesced
-  rescans, never idle polling. Git queries have a 10-second/4-MiB bound and abort with
+  rescans, never idle polling. A rescan that starts to watch a directory names the files it
+  already holds, because nothing told of their writes. Git queries have a 10-second/4-MiB bound and abort with
   the request. Directory budget or native watcher failure closes the whole partial
   set rather than serving an incomplete observation. A later subscription may recover;
   the owner does not retry an exhausted watcher in a loop.
 - **How many paths per frame.** 256, with the count seen and a `changedPathsTruncated`
   flag beside them. A reader that counts or classifies the list is reading a sample the
   moment it is cut, so the frame says it was cut.
-- **How long.** 30 seconds, which is the transport's ceiling for a stream and not a
-  choice. The consumer resubscribes, and nothing is lost at the seam: the first frame of
+- **How long.** 30 seconds. The consumer resubscribes, and nothing is lost at the seam: the first frame of
   every subscription is `opened` and carries the whole summary, so a reader that
   reconnects is synchronised by the reconnection. The renewal walks nothing: a tree is
   watched once however many subscriptions read it, and its watch outlives the last one by
@@ -496,7 +516,9 @@ The caller list is node policy, declared in `observationService` in the node pro
 socket grants and the port quarantine. A caller is a name on somebody's fleet, and a list of them
 compiled into a shipped package would be this package deciding who may read a machine it has never
 seen. The node names the callers; the package decides what a caller may do, which is every operation
-this service has and nothing else, because every one of them is a read. A profile that declares none
+this service has and nothing else, because every one of them is a read. The node itself is always a
+caller of a service it declares, by its `nodeId`: a program that reads the history of every node reads
+that of its own the same way, and need not be named for it. A profile that declares none
 publishes no declaration — installation still writes the descriptor, and any binding the wire owner
 maintains keeps working.
 
@@ -546,6 +568,10 @@ const observation = createNodeReadOnlyClient({
   maxResponseBytes: 65536,
 });
 ```
+
+`createNodeObservationWireDelivery` takes `onTrace` too. It is told how each call went on the wire, a
+failed one as well: the trace id, the phases and who cancelled it. A program that keeps a journal of its
+reads needs no delivery of its own for that.
 
 The deadline bounds the whole client call, including waiting for the transport and checking the answer.
 The timeout and byte budgets are positive finite safe integers. An already cancelled signal does not start

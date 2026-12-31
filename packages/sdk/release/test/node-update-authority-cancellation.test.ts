@@ -33,6 +33,9 @@ import { createUpdateNode, offerUpdateRelease } from './fixtures/node-update-ori
 const UNINSPECTABLE_NEIGHBOUR =
   /^! \S+ is removed without checking for processes inside it: \d+ process\(es\) could not be inspected: (?:(?:; )?process \d+ refused to show what it holds \(EACCES\))+\n/gmu;
 
+/** How long the command may take to reach its verification beside everything else a gate runs. */
+const START_BUDGET_MS = 60_000;
+
 async function verificationChildPid(file: string): Promise<number | null> {
   const raw = await untilRead(
     () =>
@@ -42,7 +45,7 @@ async function verificationChildPid(file: string): Promise<number | null> {
         throw error;
       }),
     (text) => text !== null && /^\d+$/.test(text),
-    3_000,
+    START_BUDGET_MS,
     'the verification child published its pid',
   ).catch(() => null);
   return raw === null ? null : Number(raw);
@@ -69,7 +72,7 @@ test('native devkit check SIGINT has one cancelled terminal DTO and reaps the ve
       stdin: 'ignore',
       stdout: 'pipe',
       stderr: 'pipe',
-      timeout: 5_000,
+      timeout: START_BUDGET_MS + 30_000,
     },
   );
   const output = collectProcess(child);

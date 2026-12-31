@@ -131,7 +131,7 @@ describe('check is the whole judgement of a tree, from the passport', () => {
       );
     const CONFIG = 'example.config.ts';
     await write(CONFIG, CLEAN);
-    await write('.gitignore', 'node_modules\nlocal/\n');
+    await write('.gitignore', 'node_modules\nlocal/\ndist/\n');
     await write('local/ignored.ts', CLEAN);
     await write('dist/built.ts', CLEAN);
     await write('types/only.d.ts', 'export {};\n');
@@ -141,11 +141,15 @@ describe('check is the whole judgement of a tree, from the passport', () => {
 
     await write('tools/probe/a.ts', CLEAN);
     await write('tools/b.ts', CLEAN);
+    /* The name says nothing where Git answers: this folder is source nobody declared. */
+    await write('src-tools/build/c.ts', CLEAN);
     const refused = await check(root);
     expect(refused.code).toBe(1);
     expect(refused.err).toContain(
       'tools: 2 TypeScript file(s) outside rules.scan.roots, so no check reads them (tools/b.ts, tools/probe/a.ts)',
     );
+    expect(refused.err).toContain('src-tools/build: 1 TypeScript file(s) outside');
+    await rm(path.join(root, 'src-tools'), { recursive: true });
     expect(refused.err).toContain('❌ quality: declared source failed');
     expect(refused.err).not.toContain('local');
 

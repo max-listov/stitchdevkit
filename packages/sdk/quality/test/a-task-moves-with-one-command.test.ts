@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
+import { documentIdOf, giveDocumentIds } from '../src/document-id.ts';
 import { DevkitTaskOutputSchema } from '../src/task-answer.ts';
+import { findTask } from '../src/task-find.ts';
 import { CLI, FIRST, owner, SECOND, taskBacklog } from './fixtures/task-backlog.ts';
 
 /*
@@ -15,6 +17,28 @@ import { CLI, FIRST, owner, SECOND, taskBacklog } from './fixtures/task-backlog.
 
 const rows = (text: string) =>
   [...text.matchAll(/^ {2}- role: (\w+)$/gm)].map((match) => match[1]);
+
+test('a task written for another project gets no number: the recipient may not know the field', async () => {
+  const { root, task, create, read } = await taskBacklog();
+  expect(await create('for-us')).toMatchObject({ exitCode: 0 });
+  expect(documentIdOf(await read('inbox'))).not.toBeNull();
+  await mkdir(path.join(root, 'docs/outbox'), { recursive: true });
+  const draft = await task(
+    FIRST,
+    ...['new', '2026-01-01-for-them', '--title', 'Keep one format', '--text', 'body.md'],
+    ...['--category', 'bug', '--priority', 'low', '--description', 'Two readers.'],
+    ...['--backlog', 'docs/outbox/neighbour'],
+  );
+  expect(draft).toMatchObject({ exitCode: 0 });
+  const file = 'docs/outbox/neighbour/2026-01-01-for-them.md';
+  expect(draft.said).toContain(file);
+  expect(await readFile(path.join(root, file), 'utf8')).not.toMatch(/^id:/m);
+
+  const { given, passedOver } = await giveDocumentIds({ root, write: true });
+  expect(given.map((one) => one.file)).not.toContain(file);
+  expect(passedOver.map((one) => one.file)).toContain(file);
+  expect(await readFile(path.join(root, file), 'utf8')).not.toMatch(/^id:/m);
+});
 
 test('a task goes from new to done, and the backlog check agrees with every step', async () => {
   const { root, task, create, places, read, checked } = await taskBacklog();
@@ -89,6 +113,68 @@ test('a task goes from new to done, and the backlog check agrees with every step
   await green();
   expect(await git(root, 'ls-files', '--stage')).toBe(index);
   expect((await task(FIRST, 'take', 'one-format')).said).toContain('task-not-open');
+});
+
+test('a task closed where it waited keeps no line of what it waited for', async () => {
+  const { task, create, read } = await taskBacklog();
+  await create('answered');
+  await task(FIRST, 'take', 'answered');
+  await task(FIRST, 'tick', 'answered', ...['p1', 'a', 'the writer', 'b', 'a1', 'c']);
+  await task(FIRST, 'hold', 'answered', '--for', 'session:a measurement');
+  expect(await read('planned')).toContain('waiting-on:');
+  const closed = await task(FIRST, 'done', 'answered');
+  expect(closed.exitCode).toBe(0);
+  expect(closed.said).toContain('no longer waits for session: a measurement');
+  expect(await read('done')).not.toContain('waiting-on');
+});
+
+test('a task keeps its number through every stage, and one without it gets it as it moves', async () => {
+  const { root, task, create, read } = await taskBacklog();
+  await create('numbered');
+  const id = documentIdOf(await read('inbox'));
+  expect(id).not.toBeNull();
+  await task(FIRST, 'take', 'numbered');
+  await task(FIRST, 'hold', 'numbered', '--for', 'owner:the name');
+  const held = await read('planned');
+  expect(documentIdOf(held)).toBe(id);
+
+  const [name = ''] = await readdir(path.join(root, 'docs/backlog/planned'));
+  const file = path.join(root, 'docs/backlog/planned', name);
+  await writeFile(file, held.replace(`id: ${id}\n`, ''));
+  await task(FIRST, 'take', 'numbered');
+  const given = documentIdOf(await read('in-progress'));
+  expect(given).not.toBeNull();
+  expect(given).not.toBe(id);
+});
+
+test('a repository with a DevKit from before the numbers gets tasks without one', async () => {
+  const { root, task, create, read } = await taskBacklog();
+  await writeFile(
+    path.join(root, 'package.json'),
+    '{"devDependencies":{"stitchdevkit":"0.337.0"}}',
+  );
+  expect(await create('plain')).toMatchObject({ exitCode: 0 });
+  expect(await read('inbox')).not.toMatch(/^id:/m);
+  expect(await task(FIRST, 'take', 'plain')).toMatchObject({ exitCode: 0 });
+  expect(await read('in-progress')).not.toMatch(/^id:/m);
+});
+
+test('a task that is being moved is found where it goes, and a copy left behind is named', async () => {
+  const { root, create } = await taskBacklog();
+  await create('moving');
+  const inbox = path.join(root, 'docs/backlog/inbox');
+  const [name = ''] = await readdir(inbox);
+  const planned = path.join(root, 'docs/backlog/planned');
+  await mkdir(planned, { recursive: true });
+  /* What a reader sees in the middle of a move: the new file is written, the old one is not removed yet. */
+  await cp(path.join(inbox, name), path.join(planned, name));
+  await expect(findTask(root, 'moving')).rejects.toThrow(/task-ambiguous: .*2 tasks/);
+
+  const finding = findTask(root, 'moving');
+  await rm(path.join(inbox, name));
+  expect((await finding).absolute).toBe(path.join(planned, name));
+
+  await expect(findTask(root, 'absent')).rejects.toThrow('task-not-found');
 });
 
 test('of two sessions that take one task at once, one has it and the other is told who', async () => {

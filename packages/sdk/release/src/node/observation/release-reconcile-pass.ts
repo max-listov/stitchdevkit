@@ -402,6 +402,7 @@ export async function reconcileSources(input: {
       unknownKeys: quietHit.unknownKeys,
     };
   }
+  const known = (await stateCache?.takeForReconcile(stateRoot)) ?? null;
   stateCache?.invalidate();
   const [preCatalogStatKey, preCutoverSignature] = stateCache
     ? await Promise.all([
@@ -410,9 +411,8 @@ export async function reconcileSources(input: {
       ])
     : [null, null];
   const catalog = await readHostAppsCatalog(input.catalogFile);
-  const { state, acceptedProjections, unknownKeys } = await readState(stateRoot, {
-    captureAcceptedProjections: true,
-  });
+  const { state, acceptedProjections, unknownKeys } =
+    known ?? (await readState(stateRoot, { captureAcceptedProjections: true }));
   const lineages = observationLineages(
     catalog,
     await readIdentityCutoverReceipts(input.cutoverDirectory),
@@ -473,7 +473,7 @@ export async function reconcileSources(input: {
     retired.retiredSources > 0 ||
     retained.discarded > 0;
   if (changed) {
-    await writeState(stateRoot, state);
+    await writeState(stateRoot, state, stateCache?.encodedRecords);
     await pruneNodeReleaseSourceArtifacts(stateRoot, retained.expiredSourceKeys);
   }
   const finalUnknownKeys = changed ? [] : unknownKeys;

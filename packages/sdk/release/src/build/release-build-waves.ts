@@ -4,12 +4,12 @@ import { runStageCommand, STAGE_COMMAND_CEILING_MS } from '../engine/command.ts'
 import { operatorLine } from '../engine/command-output.ts';
 import { describeWaveAdmission, orderWaveAdmission } from './build-admission-order.ts';
 import {
-  type BuildBound,
   type BuildBoundResolution,
   boundedBuildCommand,
   describeBuildBoundResolution,
   resolveBuildBounds,
 } from './build-bounds.ts';
+import type { BuildBound } from './build-bounds-contract.ts';
 import type { BuildMode } from './build-mode.ts';
 import { buildExecution } from './build-resource-context.ts';
 import { declaredStageConcurrency, inWaves } from './stage-concurrency.ts';

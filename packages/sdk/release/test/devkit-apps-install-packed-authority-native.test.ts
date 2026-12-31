@@ -1,5 +1,13 @@
 import { afterAll, expect } from 'bun:test';
-import { mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -21,6 +29,7 @@ import {
 import { hostUnitsOutsideProbes } from '../../../../test/fixtures/probe-units.ts';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { currentCommandNames } from '../src/host-apps/install/surface-binary.ts';
 import {
   INSTALL_FAILURE_CODE_LINE,
   installFailureCode,
@@ -41,6 +50,30 @@ import {
 const roots = temporaryRoots();
 const nativeTest = testRequiring(missingFrom(needs.linux(), needs.root()));
 const COMMAND_TIMEOUT_MS = 240_000;
+
+/**
+ * The commands of the node itself, each with the link it is now. Other products are installed into
+ * the same directory while the gate runs, so only what this installer writes is judged: a name of its
+ * own, or a link into a DevKit installation under any name. A link written again is another inode.
+ */
+async function hostCommands(isolatedTarget: string): Promise<string[]> {
+  const directory = '/usr/local/bin';
+  const own = currentCommandNames();
+  const found: string[] = [];
+  for (const name of await readdir(directory)) {
+    const file = path.join(directory, name);
+    const entry = await lstat(file).catch(() => null);
+    if (entry === null) continue;
+    const target = entry.isSymbolicLink() ? await readlink(file).catch(() => '') : '';
+    if (
+      own.has(name) ||
+      target.includes('/stitchdevkit/') ||
+      target.startsWith(isolatedTarget)
+    )
+      found.push(`${name} ${entry.ino} ${entry.mtimeMs} ${target}`);
+  }
+  return found.sort();
+}
 
 const PackageManifestSchema = z
   .object({
@@ -109,7 +142,7 @@ nativeTest(
     const nonProbeSystemdUnits = async () =>
       hostUnitsOutsideProbes(await readdir('/etc/systemd/system'));
     const hostSystemdBefore = await nonProbeSystemdUnits();
-    const hostBinBefore = (await readdir('/usr/local/bin')).sort();
+    const hostCommandsBefore = await hostCommands(isolatedTarget);
 
     /* 1. Malformed authority JSON fails closed before touching the target root. */
     const invalidAuth = path.join(workRoot, 'invalid-authority.json');
@@ -233,7 +266,7 @@ nativeTest(
 
     /* Only the concurrent native probes manage their own units on the host. */
     expect(await nonProbeSystemdUnits()).toEqual(hostSystemdBefore);
-    expect((await readdir('/usr/local/bin')).sort()).toEqual(hostBinBefore);
+    expect(await hostCommands(isolatedTarget)).toEqual(hostCommandsBefore);
   },
   300_000,
 );

@@ -10,11 +10,8 @@ import {
   describeAutoShardDecision,
 } from '../src/node/bun-test-shard-count.ts';
 import { runShardedBunTest } from '../src/node/bun-test-shards.ts';
-import {
-  formatShardReentryArgs,
-  parseRunArguments,
-  type ShardOptions,
-} from '../src/node/run-place-args.ts';
+import { parseRunArguments } from '../src/node/run-place-args.ts';
+import { formatShardReentryArgs, type ShardOptions } from '../src/node/run-shard-args.ts';
 
 const roots = temporaryRoots();
 

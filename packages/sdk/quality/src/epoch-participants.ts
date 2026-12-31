@@ -69,12 +69,12 @@ export function insertJournalParticipant(
   const lines = [...split.lines];
   const header = lines.slice(1, split.end);
   const parsedHeader = RawParticipantsSchema.parse(Bun.YAML.parse(header.join('\n')));
-  const { last } = openJournal({
+  const { last, indent } = openJournal({
     header,
     fieldOrder,
     declared: Object.hasOwn(parsedHeader, 'participants'),
   });
-  const entry = participantEntry(participant, participant.at);
+  const entry = participantEntry(participant, participant.at, indent);
   return [
     lines[0],
     ...header.slice(0, last + 1),

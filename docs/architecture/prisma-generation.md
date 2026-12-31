@@ -4,7 +4,7 @@ description: Single devkit prisma generate primitive with gitignored input/outpu
 type: architecture
 status: active
 created: 2026-12-20 19:17 +04:00
-updated: 2026-12-20 19:17 +04:00
+updated: 2026-12-29 11:15 +04:00
 ---
 
 # Watch-safe Prisma client generation (`devkit prisma generate`)
@@ -70,6 +70,10 @@ errors. `devkit prisma generate` avoids that race:
      equivalents) last via atomic rename;
    - removes obsolete files and empty directories only after all replacements are on disk;
    - writes `.devkit-prisma-fingerprint.json` atomically last with directory durability.
+
+The client is readable by every account: files are `0644` and directories `0755`, whatever the umask of the caller is, so a
+service with a `User=` of its own reads what root generated. A client an earlier DevKit left as `0600` is opened by the next
+`devkit prisma generate`, also when it is current; `--check` changes nothing.
 
 ## Dev-stand and doctor integration
 

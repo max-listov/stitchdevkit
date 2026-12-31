@@ -6,9 +6,9 @@ import {
   type ReleaseCommandResult,
   ReleaseCommandResultSchema,
 } from '../src/release/result-schema.ts';
+import { deployNeedsNodeRunPlace } from '../src/runner/deploy-run-place.ts';
 import { releaseRunnerProgram } from '../src/runner/release-runner-program.ts';
 import {
-  deployNeedsNodeRunPlace,
   RUNNER_ADMITTED_ENVIRONMENT,
   withRunnerNodeRunPlace,
 } from '../src/runner/runner-run-place.ts';

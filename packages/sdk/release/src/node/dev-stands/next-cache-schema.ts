@@ -3,7 +3,7 @@ import { AbsolutePathSchema } from '../../../../src/absolute-path.ts';
 import { Sha256HexSchema, UtcInstantSchema } from '../../../../src/wire-primitives.ts';
 import { DevStandIdSchema } from './contract.ts';
 
-/** Default idle retention age for stopped dev-stand `.next/dev` and `.next/diagnostics` caches (24 h). */
+/** Default idle retention age for what Next.js left in a stopped dev stand (24 h). */
 export const DEV_STAND_NEXT_CACHE_DEFAULT_MAX_AGE_MS = 24 * 3_600_000;
 
 /** Prefix used for atomic in-place staging before deleting a Next.js dev cache directory. */
@@ -18,6 +18,7 @@ export type DevStandNextCacheIdentity = z.infer<typeof DevStandNextCacheIdentity
 export const DevStandNextCacheKindSchema = z.enum([
   'next-dev',
   'next-diagnostics',
+  'next-build',
   'interrupted-removal',
 ]);
 export type DevStandNextCacheKind = z.infer<typeof DevStandNextCacheKindSchema>;
@@ -28,6 +29,8 @@ export const DevStandNextCacheEntryRefusalSchema = z.enum([
   'cross-filesystem',
   'unreadable',
   'stand-running',
+  'stand-awake',
+  'needed-to-start',
   'stand-status-unknown',
   'memory-paused',
   'active-run',

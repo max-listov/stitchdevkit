@@ -1,4 +1,4 @@
-import { serviceCaller } from '@stitchwire/client';
+import { serviceCaller } from '@stitchwire/client/server';
 import { AppError, forbidden, implement, unauthorized } from 'stitchkit/server';
 import { DevStandPinGrantsSchema } from '../../node/dev-stands/contract.ts';
 import type { RuntimeOwner } from './owner.ts';
@@ -295,6 +295,16 @@ export function runtimeOwnerService(owner: RuntimeOwner, access: RuntimeOwnerAcc
         target: input.definitionId ?? null,
       });
       return owner.targetLogs(input, signal);
+    },
+    /* The same grant as one page: a subscription is the same reading, told instead of asked. */
+    'target-logs-follow': async ({ input, req, signal }) => {
+      const verifiedCaller = caller(req);
+      await authorize({
+        caller: verifiedCaller,
+        scope: 'runtime-read',
+        target: input.definitionId ?? null,
+      });
+      return owner.followTargetLogs({ ...input, caller: verifiedCaller }, signal);
     },
     /*
      * The job surface, and the grants it asks for.

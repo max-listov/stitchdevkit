@@ -39,7 +39,11 @@ const DIGEST_A = '1'.repeat(64);
 const NOW_ISO = '2026-12-09T10:00:00.000Z';
 
 async function buildSnapshotFixture(
-  options: { corruptRunEnvelope?: boolean; includeScheduled?: boolean } = {},
+  options: {
+    corruptRunEnvelope?: boolean;
+    includeScheduled?: boolean;
+    tellsReleases?: boolean;
+  } = {},
 ) {
   const root = await tempRoot('devkit-node-snapshot-');
   const etcDir = path.join(root, 'etc');
@@ -63,6 +67,15 @@ async function buildSnapshotFixture(
       nodeId: 'node-alpha',
       environment: 'production',
       stateRoot,
+      ...(options.tellsReleases
+        ? {
+            releaseLifecycleTopic: 'release.node-alpha.lifecycle',
+            releaseLifecycleTransport: {
+              kind: 'stitchwire-events/v1',
+              socketPath: path.join(root, 'wire.sock'),
+            },
+          }
+        : {}),
     }),
   );
 
@@ -417,6 +430,18 @@ async function buildSnapshotFixture(
 }
 
 describe('node-snapshot-read contract, isolation, negotiation and capabilities', () => {
+  test('a node says that it tells its releases only when its profile gives them a topic and a way', async () => {
+    const said = async (tellsReleases: boolean) => {
+      const { client } = await buildSnapshotFixture({ tellsReleases });
+      const snapshot = await readNodeSnapshot(client, { sections: ['node'] });
+      const node = snapshot.status === 'ok' ? snapshot.data.sections.node : undefined;
+      if (node?.status !== 'ok') throw new Error(JSON.stringify(snapshot));
+      return node.data.capabilities.filter(({ id }) => id === 'node-release-news');
+    };
+    expect(await said(true)).toEqual([{ id: 'node-release-news', version: 1 }]);
+    expect(await said(false)).toEqual([]);
+  });
+
   test('assembles all 10 sections with eventCursor read first, Step 6 data gaps closed, and unchanged on repeat with known', async () => {
     const fixture = await buildSnapshotFixture({ includeScheduled: true });
 

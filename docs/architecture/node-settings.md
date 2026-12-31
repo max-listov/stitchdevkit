@@ -4,7 +4,7 @@ description: One file with every setting of a machine, the command that shows an
 type: architecture
 status: active
 created: 2026-12-26 00:27 +04:00
-updated: 2026-12-29 03:39 +04:00
+updated: 2026-12-30 20:05 +04:00
 ---
 
 # Settings of a node
@@ -58,6 +58,10 @@ A file that is not JSON stops every reader by name (`node-settings-unreadable`),
 |---|---|
 | `places` | how many heavy runs work at once; without a number runs are not queued |
 | `short-places` | how many runs known to take up to 3 minutes may work beside the full places, 1 unless set; with 0 they wait in turn |
+| `short-place-cores` | from how many processors on average a short run takes no place beside the full ones, 1.5 unless set; it still goes before the long runs. With 0 every short run may take it |
+| `load-limit` | from what load average for each processor a new run waits while another one works, 4 unless set; with 0 neither the load nor [the gap between two starts](./shared-run-admission.md#no-run-starts-on-an-overloaded-machine) is asked |
+| `swap-limit` | from how many gigabytes of used swap a new run waits while another one works and the machine still writes to swap; 0, which it is unless set, does not ask |
+| `run-memory-limit` | how many gigabytes the processes of one run may hold on a Mac before [it is stopped](./shared-run-admission.md#a-run-on-a-mac-has-a-limit-too), or what its `--memory-mb` names when that is more; 0, which it is unless set, stops none |
 | `delivery-wait-limit` | after how many minutes in the queue a run takes the next place before a delivery opened with `--first`, 20 unless set |
 | `run-budget` | memory, processor share and scratch space of one run, held by systemd |
 | `run-slice` | the systemd slice of the runs, and with `slicePercent` the part of it they may hold |
@@ -74,6 +78,8 @@ A file that is not JSON stops every reader by name (`node-settings-unreadable`),
 | `apps-root`, `env-root` | where new applications and their environment files are put |
 | `app-account`, `app-budget`, `app-ports`, `web-server` | account, budget and ports of an application that names none, the account that reads a static site (`web-server` takes `{ "user": … }` or `{ "group": … }`, one of the two) |
 | `site-zones` | the domains a project may take a free name in by itself ([small-apps.md](small-apps.md#the-address)) |
+| `take-releases-from` | the machines whose releases this one keeps copies of, each with the topic it announces them on ([release-history.md](release-history.md#taken-from-a-machine)) |
+| `work-backup`, `work-backup-leave-out` | where the encrypted copy of the unpublished work of this machine goes and which key opens it, and the folders it does not take ([work-backup.md](work-backup.md#setting-it-up)) |
 | `traffic-switch` | the address of the traffic switch; the next `devkit update` starts it or removes it |
 
 Without `run-budget` the node keeps its queue by file locks alone, which is all a machine without systemd

@@ -8,11 +8,9 @@ import {
   LeadingAlnumIdentifierSchema,
 } from '../contract/primitives.ts';
 import { isReleaseProbe } from '../contract/project-capability-guards.ts';
-import {
-  ReleaseProjectBaseSchema,
-  SshAgentPolicySchema,
-} from '../contract/project-schema.ts';
+import { ReleaseProjectBaseSchema } from '../contract/project-schema.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
+import { SshAgentPolicySchema } from '../contract/ssh-agent-policy.ts';
 import { DevStandLifecycleShape } from '../dev-stand/lifecycle-contract.ts';
 import { DevStandDeploymentEnvironmentSchema } from '../dev-stand/platform-schemas.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../managed-application/managed-application-release-schema.ts';

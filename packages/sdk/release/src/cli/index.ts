@@ -77,9 +77,9 @@ export {
   DevkitVerifyOutputSchema,
 } from './schemas.ts';
 export {
-  DEVKIT_SETUP_USAGE,
   type DevkitSetupOutput,
   DevkitSetupOutputSchema,
   type DevkitSetupStage,
   DevkitSetupStageSchema,
 } from './setup-contract.ts';
+export { DEVKIT_SETUP_USAGE } from './setup-usage.ts';

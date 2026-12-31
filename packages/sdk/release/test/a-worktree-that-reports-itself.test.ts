@@ -90,12 +90,12 @@ describe('a worktree that reports itself', () => {
     expect(operation?.effect).toBe('read');
     expect(operation?.path).toBe('/v1/node-observation/worktree-observe');
     expect(NODE_OBSERVATION_REVISION).toBe('4');
-    /* Every other operation is still unary: one stream, declared as the exception. */
+    /* Every other operation is still unary: a stream is declared as the exception it is. */
     expect(
-      NODE_OBSERVATION_DESCRIPTOR.operations.filter(
-        (entry) => entry.response.kind === 'stream',
-      ),
-    ).toHaveLength(1);
+      NODE_OBSERVATION_DESCRIPTOR.operations
+        .filter((entry) => entry.response.kind === 'stream')
+        .map((entry) => entry.id),
+    ).toEqual(['worktree-observe', 'host-apps-log-follow']);
   });
 
   test('counts each kind of change git reports, including a rename with two paths', () => {

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { git } from '../../../../test/fixtures/git.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { findProgramBuildScripts } from '../src/program-build-scripts.ts';
+import { listRepositoryFiles } from '../src/repository-files.ts';
 import { findSemanticFindings } from '../src/semantic-policy.ts';
 import { evaluateQuality } from '../src/verdict.ts';
 
@@ -31,7 +32,7 @@ async function foundInScripts(files: Record<string, string>): Promise<string[]> 
     await mkdir(path.dirname(path.join(root, name)), { recursive: true });
     await writeFile(path.join(root, name), text);
   }
-  return (await findProgramBuildScripts(root)).map(
+  return (await findProgramBuildScripts(root, await listRepositoryFiles(root))).map(
     ({ file, line }) => `${path.relative(root, file)}:${line}`,
   );
 }
@@ -206,6 +207,7 @@ test('scripts of package.json and shell files are read as well', async () => {
       'packages/three/package.json': manifest(
         'mkdir -p dist && cd dist && bun build --compile ../src/a.ts --outfile a',
       ),
+      '.gitignore': 'dist/\n',
       'dist/package.json': manifest('bun build --compile a.ts'),
       'scripts/bare.sh':
         '#!/bin/sh\nset -e\n"$BUN" build src/a.ts \\\n  --compile --outfile a\n',

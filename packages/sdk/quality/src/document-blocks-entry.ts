@@ -82,6 +82,8 @@ export {
   type BarsChart,
   BarsChartSchema,
   type Chart,
+  type ChartRow,
+  ChartRowSchema,
   ChartSchema,
   type ChartSeries,
   ChartSeriesSchema,
@@ -94,8 +96,6 @@ export {
   LineChartSchema,
   type MetricChart,
   MetricChartSchema,
-  type PartsChart,
-  PartsChartSchema,
 } from './document-blocks/chart.ts';
 export {
   type BuiltinDocumentBlockSuccess,
@@ -110,6 +110,11 @@ export {
   isKnownDocumentBlock,
   readDocumentBlock,
 } from './document-blocks/check.ts';
+export {
+  MOCKUP_MAX_CHARACTERS,
+  type Mockup,
+  MockupSchema,
+} from './document-blocks/mockup.ts';
 export {
   type Offer,
   type OfferAction,

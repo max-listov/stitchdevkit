@@ -8,19 +8,21 @@ import type {
 import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { resolveHostAppsProfileFile } from '../host-apps/profile-location.ts';
 import { admitRun, type RunAdmissionOutcome } from '../run/admission.ts';
-import { enterRunQueue } from '../run/admission-queue.ts';
+import { enterRunQueue, type RunLineEntry } from '../run/admission-queue.ts';
 import { type RunEnvelopeResolution, resolveRunEnvelope } from '../run/envelope.ts';
 import type { RunBudget, RunEnvelopePolicy } from '../run/envelope-contract.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
 import type { RunDescription } from '../run/run-description.ts';
-import type { RunExpected } from '../run/run-expected.ts';
+import type { RunExpectation } from '../run/run-expected.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
+import type { RaiseWord } from '../run/run-raises.ts';
 import { liveRunScopes } from '../run/scope-census.ts';
 import type { ShortRunRequest } from '../run/short-place.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { workloadMemoryRequest } from '../run/workload/headroom.ts';
 import { ownCgroup } from '../system/cgroup-memory.ts';
+import { machineOverload } from './machine-overload.ts';
 import { readNodeProfileStateRoot } from './profile-state-root.ts';
 import { readNodeRunPriority } from './run-priorities.ts';
 import { type NodeRunQueuePolicy, readNodeRunQueuePolicy } from './run-queue-policy.ts';
@@ -143,9 +145,13 @@ export async function nodeRunAdmission(
     /** Take the short place when no ordinary one is to be had. */
     short?: ShortRunRequest;
     /** What the node knows of its length (`knownRun`). */
-    expected?: Omit<RunExpected, 'passed'>;
+    expected?: RunExpectation;
     /** Shared resources the run declares with `--needs`. */
     needs?: readonly string[];
+    /** The caller keeps the run in the history of the node, so its number is told of. */
+    numbered?: boolean;
+    /** Told what of the machine could not be measured (`machineOverload`). */
+    onUnmeasured?: (what: string, detail: string) => void;
   } = { label: 'run' },
 ): Promise<RunAdmissionOutcome | null> {
   input.signal?.throwIfAborted();
@@ -174,6 +180,7 @@ export async function nodeRunAdmission(
     stateRoot: node.policy.admissionRoot ?? node.stateRoot,
     concurrentRuns: node.policy.concurrentRuns,
     label: input.label,
+    ...(input.numbered ? { numbered: { visibility: 'group' as const } } : {}),
     ...(cwd === null ? {} : { cwd }),
     ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
     ...(launchedBy ? { launchedBy } : {}),
@@ -185,6 +192,13 @@ export async function nodeRunAdmission(
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     resourceLocks,
     deliveryLimitMs: deliveryLimitMs(node.policyDirectory),
+    ...machineOverload(
+      {
+        policyDirectory: node.policyDirectory,
+        stateRoot: node.policy.admissionRoot ?? node.stateRoot,
+      },
+      input.onUnmeasured,
+    ).limits,
     ...(input.kind ? { kind: input.kind } : {}),
     ...(input.task ? { task: input.task } : {}),
     ...(envelope.status === 'bounded'
@@ -288,17 +302,21 @@ export async function enterNodeRunQueue(input: {
   actor?: Actor | null;
   /** The word it asks to start out of turn by: it stands first in the line. */
   outOfTurn?: OutOfTurnWord;
+  /** Why it goes first in the line without starting out of turn: a common check of a batch. */
+  goesFirst?: RaiseWord;
   /** What the node knows of its length (`knownRun`). */
-  expected?: Omit<RunExpected, 'passed'>;
+  expected?: RunExpectation;
   /** Shared resources the run declares with `--needs`. */
   needs?: readonly string[];
   /** What it is for and will do, for a caller that takes it from `leave` when the run starts. */
   description?: RunDescription;
+  /** What makes it the same check as another run of its session (`repeatKeyOf`). */
+  repeatKey?: string | null;
   memoryMb?: number;
   profileFile?: string;
   signal?: AbortSignal;
   waitMs?: number;
-}): Promise<{ waitId: string; leave: () => Promise<RunDescription | null> } | null> {
+}): Promise<(Pick<RunLineEntry, 'waitId' | 'leave'> & Partial<RunLineEntry>) | null> {
   input.signal?.throwIfAborted();
   const node = await resolveNodeQueueState(input.profileFile);
   if (!node) return null;
@@ -323,6 +341,8 @@ export async function enterNodeRunQueue(input: {
   const cwd = resolveRunCwd(input.cwd);
   return enterRunQueue({
     stateRoot: node.stateRoot,
+    /* A wait for something elsewhere is no run whose end anybody is told. */
+    ...(input.kind === 'wait' ? {} : { numbered: { visibility: node.visibility } }),
     label: input.label,
     waitSeconds: input.waitSeconds,
     project,
@@ -330,11 +350,13 @@ export async function enterNodeRunQueue(input: {
     priority: readNodeRunPriority(project, node.policyDirectory),
     ...(envelope?.status === 'bounded' ? { budget: envelope.budget } : {}),
     ...(input.description ? { description: input.description } : {}),
+    ...(input.repeatKey ? { repeatKey: input.repeatKey } : {}),
     ...(input.workload ? { workload: input.workload } : {}),
     ...(launchedBy ? { launchedBy } : {}),
     initiator: runInitiatorOf(launchedBy),
     actor,
     ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+    ...(input.goesFirst ? { goesFirst: input.goesFirst } : {}),
     ...(input.expected ? { expected: input.expected } : {}),
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     ...(input.kind ? { kind: input.kind } : {}),

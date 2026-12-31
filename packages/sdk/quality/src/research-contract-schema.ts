@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ResearchStatus } from './document-status-schema.ts';
 
 /**
  * What kind of document a research file is, declared by the document.
@@ -7,7 +8,7 @@ import { z } from 'zod';
  * declared header; a research document had `type: research` and `status: active`,
  * which almost every one of them carried — measured in one corpus: 87 of 127. A
  * status that is the same for nearly every document distinguishes nothing, so
- * learning what a document concluded meant opening it and reading to the end, and
+ * learning what a document came to meant opening it and reading to the end, and
  * closing one was impossible because there was nothing to close.
  *
  * The kinds are separated by what a reader has to do with them rather than by
@@ -25,17 +26,6 @@ export const ResearchKindSchema = z.enum([
 ]);
 export type ResearchKind = z.infer<typeof ResearchKindSchema>;
 
-/**
- * The three states of a research document, and `active` is not one of them.
- *
- * `open` is being worked on, `concluded` reached something, `outdated` was overtaken.
- * `active` is refused by name rather than quietly accepted: it is the value the whole
- * corpus already carries, so accepting it would leave the form exactly as unreadable
- * as it was while looking declared.
- */
-export const ResearchStatusSchema = z.enum(['open', 'concluded', 'outdated']);
-export type ResearchStatus = z.infer<typeof ResearchStatusSchema>;
-
 /** What a reader is meant to take from the document. */
 export const ResearchTakeSchema = z.enum(['code', 'patterns', 'ideas', 'none']);
 export type ResearchTake = z.infer<typeof ResearchTakeSchema>;
@@ -50,6 +40,7 @@ export type ResearchTake = z.infer<typeof ResearchTakeSchema>;
  * comparing two documents by eye should not have to hunt.
  */
 export const RESEARCH_HEADER_FIELDS: readonly string[] = [
+  'id',
   'title',
   'description',
   'type',
@@ -90,8 +81,8 @@ export const RESEARCH_REQUIRED_BY_KIND: Readonly<
   batch: [],
 };
 
-/** What a concluded document owes, whatever kind it is. */
-export const RESEARCH_REQUIRED_WHEN_CONCLUDED: readonly string[] = ['verdict'];
+/** What a completed document owes, whatever kind it is. */
+export const RESEARCH_REQUIRED_WHEN_COMPLETED: readonly string[] = ['verdict'];
 
 export const ResearchFindingSchema = z.strictObject({
   file: z.string().min(1),

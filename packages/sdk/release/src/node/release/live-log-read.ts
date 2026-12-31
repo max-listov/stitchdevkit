@@ -19,9 +19,11 @@ import {
 } from '../observation/release-state-cache.ts';
 import type { IndexState } from '../observation/release-state-schema.ts';
 import {
+  MAX_RELEASE_LOG_SLICE_BYTES,
   type NodeReleaseLiveLogReadInput,
   NodeReleaseLiveLogReadInputSchema,
 } from '../read/read-inputs.ts';
+import { earlierAttemptLogs, readEarlierLog } from './earlier-attempt-logs.ts';
 
 function eventByLiveLogReference(state: IndexState, reference: string) {
   return state.records.find(
@@ -32,40 +34,34 @@ function eventByLiveLogReference(state: IndexState, reference: string) {
   );
 }
 
+/** Always holds the first line whole: a writer makes none longer than `MAX_RELEASE_LOG_SLICE_BYTES`. */
+const READ_WINDOW_BYTES = MAX_RELEASE_LOG_SLICE_BYTES + 32_768 + 1;
+
+/** The lines of one page. A line longer than `maxBytes` is a page of its own, or a reader would stand before it. */
 function parseLiveLogLines(
   available: Buffer,
-  bytesRead: number,
   maxBytes: number,
   maxLines: number,
-): {
-  entries: unknown[];
-  consumed: number;
-  returnedBytes: number;
-  oversizedLine: boolean;
-} {
+): { entries: unknown[]; consumed: number; returnedBytes: number } {
   const entries: unknown[] = [];
   let consumed = 0;
   let returnedBytes = 0;
-  let oversizedLine = false;
   const lastCompleteLine = available.lastIndexOf(0x0a);
   const completeBytes =
     lastCompleteLine < 0 ? Buffer.alloc(0) : available.subarray(0, lastCompleteLine + 1);
-  if (lastCompleteLine < 0 && bytesRead >= maxBytes) {
-    oversizedLine = true;
+  if (lastCompleteLine < 0 && available.length >= READ_WINDOW_BYTES) {
+    throw new Error('a line of the release log is longer than its writer makes');
   }
   for (const line of completeBytes.toString('utf8').split('\n')) {
     const lineBytes = Buffer.byteLength(line) + 1;
     if (line.length === 0) break;
     if (entries.length >= maxLines) break;
-    if (returnedBytes + lineBytes > maxBytes) {
-      if (entries.length === 0) oversizedLine = true;
-      break;
-    }
+    if (entries.length > 0 && returnedBytes + lineBytes > maxBytes) break;
     entries.push(JSON.parse(line));
     returnedBytes += lineBytes;
     consumed += lineBytes;
   }
-  return { entries, consumed, returnedBytes, oversizedLine };
+  return { entries, consumed, returnedBytes };
 }
 
 async function persistLiveLogCursor(input: {
@@ -87,13 +83,29 @@ async function persistLiveLogCursor(input: {
       },
     },
   };
-  await writeState(input.stateRoot, nextState);
+  await writeState(input.stateRoot, nextState, input.stateCache.encodedRecords);
   await input.stateCache.storeAfterPersist({
     stateRoot: input.stateRoot,
     state: nextState,
     unknownKeys: [],
+    sameRecords: true,
   });
   return nextState;
+}
+
+/**
+ * The live log of a release the node may not have taken in yet: only an unknown reference makes it
+ * read its sources, once. A known one is answered as it is, because a follower asks every second.
+ */
+export async function readLiveLogTakingIn<Request>(input: {
+  request: Request;
+  read: (request: Request) => Promise<NodeReleaseLiveLogReadResult>;
+  takeIn: () => Promise<unknown>;
+}): Promise<NodeReleaseLiveLogReadResult> {
+  const first = await input.read(input.request);
+  if (first.status !== 'denied' || first.reason !== 'unknown-reference') return first;
+  await input.takeIn();
+  return input.read(input.request);
 }
 
 export function createCachedNodeReleaseLiveLogReader(input: {
@@ -199,25 +211,6 @@ export function createCachedNodeReleaseLiveLogReader(input: {
             reason: 'identity-mismatch',
           });
         }
-        const logPath = path.join(
-          record.runtimeRoot,
-          'state/runtime/attempts',
-          pointer.logFile,
-        );
-        const opened = await presenceOf(() =>
-          open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW),
-        );
-        if (opened.status === 'unavailable') {
-          /* A log that is there and cannot be opened is not a log that is not there yet: waiting for it would never end. */
-          console.error(`release log ${logPath} cannot be opened`, opened.cause);
-          return NodeReleaseLiveLogReadResultSchema.parse({
-            schema: 'node-release-log-follow/v1',
-            status: 'unavailable',
-            reference: request.reference,
-            reason: 'source-unavailable',
-          });
-        }
-        const handle = opened.status === 'ok' ? opened.value : null;
         const nodeId = z
           .string()
           .regex(/^[a-z0-9-]+$/)
@@ -231,8 +224,7 @@ export function createCachedNodeReleaseLiveLogReader(input: {
           attemptId: pointer.attemptId,
           sha: pointer.sha,
         };
-        const ensureLiveCursor = async (current: string | null, byteOffset: number) => {
-          if (current) return current;
+        const issueLiveCursor = async (byteOffset: number) => {
           const issued = opaque('nfc1', {
             live: request.reference,
             byteOffset,
@@ -247,13 +239,74 @@ export function createCachedNodeReleaseLiveLogReader(input: {
           });
           return issued;
         };
+        const ensureLiveCursor = async (current: string | null, byteOffset: number) =>
+          current ?? (await issueLiveCursor(byteOffset));
+        const attemptsRoot = path.join(record.runtimeRoot, 'state/runtime/attempts');
+        const earlier = await earlierAttemptLogs(attemptsRoot, {
+          sha: pointer.sha,
+          attemptId: pointer.attemptId,
+          invocationId,
+          startedAt: attempt.startedAt,
+        });
+        /* Where the log of the last attempt begins in the log of the release. */
+        const base = earlier.at(-1)?.end ?? 0;
+        try {
+          for (const log of earlier) {
+            if (byteOffset >= log.end) continue;
+            const { entries, consumed, returnedBytes } = parseLiveLogLines(
+              await readEarlierLog(log, byteOffset, READ_WINDOW_BYTES),
+              request.maxBytes,
+              request.maxLines,
+            );
+            /* What is left is a line nobody finished: the next log goes on from there. */
+            if (consumed === 0) {
+              byteOffset = log.end;
+              continue;
+            }
+            return NodeReleaseLiveLogReadResultSchema.parse({
+              schema: 'node-release-log-follow/v1',
+              status: 'truncated',
+              ...identity,
+              entries,
+              returnedBytes,
+              nextCursor: await issueLiveCursor(byteOffset + consumed),
+              releaseState: attempt.status,
+            });
+          }
+        } catch (error) {
+          console.error(
+            `an earlier log of release ${invocationId} cannot be read`,
+            error,
+          );
+          return NodeReleaseLiveLogReadResultSchema.parse({
+            schema: 'node-release-log-follow/v1',
+            status: 'unavailable',
+            reference: request.reference,
+            reason: 'source-unavailable',
+          });
+        }
+        const logPath = path.join(attemptsRoot, pointer.logFile);
+        const opened = await presenceOf(() =>
+          open(logPath, constants.O_RDONLY | constants.O_NOFOLLOW),
+        );
+        if (opened.status === 'unavailable') {
+          /* A log that is there and cannot be opened is not a log that is not there yet: waiting for it would never end. */
+          console.error(`release log ${logPath} cannot be opened`, opened.cause);
+          return NodeReleaseLiveLogReadResultSchema.parse({
+            schema: 'node-release-log-follow/v1',
+            status: 'unavailable',
+            reference: request.reference,
+            reason: 'source-unavailable',
+          });
+        }
+        const handle = opened.status === 'ok' ? opened.value : null;
         if (!handle) {
           if (attempt.status === 'running') {
             return NodeReleaseLiveLogReadResultSchema.parse({
               schema: 'node-release-log-follow/v1',
               status: 'waiting',
               ...identity,
-              nextCursor: await ensureLiveCursor(request.after, 0),
+              nextCursor: await ensureLiveCursor(request.after, base),
             });
           }
           return NodeReleaseLiveLogReadResultSchema.parse({
@@ -273,7 +326,7 @@ export function createCachedNodeReleaseLiveLogReader(input: {
               reason: 'source-unavailable',
             });
           }
-          if (byteOffset > metadata.size) {
+          if (byteOffset > base + metadata.size) {
             return NodeReleaseLiveLogReadResultSchema.parse({
               schema: 'node-release-log-follow/v1',
               status: 'gap',
@@ -281,43 +334,25 @@ export function createCachedNodeReleaseLiveLogReader(input: {
               reason: 'cursor-expired',
             });
           }
-          const buffer = Buffer.alloc(request.maxBytes + 32_768 + 1);
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, byteOffset);
-          const { entries, consumed, returnedBytes, oversizedLine } = parseLiveLogLines(
+          const buffer = Buffer.alloc(READ_WINDOW_BYTES);
+          const { bytesRead } = await handle.read(
+            buffer,
+            0,
+            buffer.length,
+            byteOffset - base,
+          );
+          const { entries, consumed, returnedBytes } = parseLiveLogLines(
             buffer.subarray(0, bytesRead),
-            bytesRead,
             request.maxBytes,
             request.maxLines,
           );
           const nextOffset = byteOffset + consumed;
           let nextCursor = request.after;
           if (consumed > 0) {
-            nextCursor = opaque('nfc1', {
-              live: request.reference,
-              byteOffset: nextOffset,
-            });
-            state = await persistLiveLogCursor({
-              stateRoot,
-              stateCache,
-              state,
-              reference: request.reference,
-              cursor: nextCursor,
-              byteOffset: nextOffset,
-            });
+            nextCursor = await issueLiveCursor(nextOffset);
           }
           if (entries.length === 0) {
             nextCursor = await ensureLiveCursor(nextCursor, nextOffset);
-            if (oversizedLine) {
-              return NodeReleaseLiveLogReadResultSchema.parse({
-                schema: 'node-release-log-follow/v1',
-                status: 'truncated',
-                ...identity,
-                entries: [],
-                returnedBytes: 0,
-                nextCursor,
-                releaseState: attempt.status,
-              });
-            }
             if (attempt.status === 'running') {
               return NodeReleaseLiveLogReadResultSchema.parse({
                 schema: 'node-release-log-follow/v1',
@@ -336,7 +371,7 @@ export function createCachedNodeReleaseLiveLogReader(input: {
               releaseState: attempt.status,
             });
           }
-          const hasMore = nextOffset < metadata.size || consumed < bytesRead;
+          const hasMore = nextOffset < base + metadata.size || consumed < bytesRead;
           return NodeReleaseLiveLogReadResultSchema.parse({
             schema: 'node-release-log-follow/v1',
             status: hasMore
@@ -350,7 +385,8 @@ export function createCachedNodeReleaseLiveLogReader(input: {
             nextCursor,
             releaseState: attempt.status,
           });
-        } catch {
+        } catch (error) {
+          console.error(`release log ${logPath} cannot be read`, error);
           return NodeReleaseLiveLogReadResultSchema.parse({
             schema: 'node-release-log-follow/v1',
             status: 'unavailable',

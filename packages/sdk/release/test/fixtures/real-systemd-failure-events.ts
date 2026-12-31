@@ -2,10 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../../test/fixtures/temp-root.ts';
 import { writeFileExactMode } from '../../../src/exact-mode-file.ts';
-import {
-  ActiveRuntimeManifestSetSchema,
-  type ProductionRuntimeManifest,
-} from '../../src/contract/runtime-manifest.ts';
+import { ActiveRuntimeManifestSetSchema } from '../../src/contract/active-runtime-manifest.ts';
+import type { ProductionRuntimeManifest } from '../../src/contract/runtime-manifest.ts';
 import { RUNTIME_MANIFEST_RELATIVE_PATH } from '../../src/engine/owned-release-paths.ts';
 import { registerHostAppsDeployment } from '../../src/host-apps/catalog.ts';
 import { createHostAppFailureEvents } from '../../src/host-apps/failure-events.ts';

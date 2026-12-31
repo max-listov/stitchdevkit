@@ -5,11 +5,13 @@ import {
   unbackedImplementedRows,
 } from './backlog-contract-journal.ts';
 import type { BacklogStage } from './backlog-reference.ts';
+import { REVIEWS_FIELD } from './document-reviews-schema.ts';
 import { type DocumentVocabulary, labelWithColon } from './document-vocabulary.ts';
 import {
   undeclaredVocabularyHint,
   vocabulariesOfCorpus,
 } from './document-vocabulary-declaration.ts';
+import { headerFieldEnd } from './header-field-lines.ts';
 import { type Participant, participantKeyOf } from './participant-identity.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
 
@@ -29,43 +31,47 @@ import { PASSPORT_FILE } from './passport-schema.ts';
  * present — which is the only anchor that survives a header missing several
  * declared fields, as most of them are. A field the order does not mention has
  * no declared place, so it goes last rather than somewhere invented.
+ *
+ * `reviews` stands after `requested-by`. The declared order is that of a task, which has no such field,
+ * so its place is kept here, where every writer of a header asks.
  */
 export function placeField(input: {
   header: readonly string[];
   field: string;
   order: readonly string[];
 }): number {
-  const position = input.order.indexOf(input.field);
+  const order = input.order.flatMap((field) =>
+    field === 'requested-by' ? [field, REVIEWS_FIELD] : [field],
+  );
+  const position = order.indexOf(input.field);
   if (position === -1) return input.header.length;
-  const precedes = new Set(input.order.slice(0, position));
+  const precedes = new Set(order.slice(0, position));
   let after = 0;
   for (let index = 0; index < input.header.length; index += 1) {
     const key = /^([A-Za-z][\w-]*):/.exec(input.header[index] ?? '')?.[1];
     if (key === undefined || !precedes.has(key)) continue;
     /*
      * Past the field's own continuation lines, not just past its key. The
-     * anchor is often `participants`, whose rows are indented under it, and
-     * landing between the key and its first row produces a header that no
+     * anchor is often `participants`, whose rows stand under it, indented or not,
+     * and landing between the key and its first row produces a header that no
      * longer parses — a worse outcome than the wrong order this fixes.
      */
-    after = index + 1;
-    while (after < input.header.length && /^\s/.test(input.header[after] ?? ''))
-      after += 1;
+    after = headerFieldEnd(input.header, index);
   }
   return after;
 }
 
 /**
  * The `participants` journal of a header, opened where the declared order expects it when the
- * header has none: the header with the key in place, the key's index and the index of its last
- * row (the key itself when it has none).
+ * header has none: the header with the key in place, the key's index, the index of its last
+ * row (the key itself when it has none) and how far its rows are indented.
  */
 export function openJournal(input: {
   header: string[];
   fieldOrder: readonly string[];
   /** Whether the parsed header holds `participants` at all, in any form. */
   declared: boolean;
-}): { header: string[]; at: number; last: number } {
+}): { header: string[]; at: number; last: number; indent: string } {
   const { header } = input;
   let at = header.findIndex((line) => line.startsWith('participants:'));
   if (at === -1 && input.declared)
@@ -108,29 +114,38 @@ export function openJournal(input: {
    */
   let last = at;
   for (let index = at + 1; index < header.length; index += 1) {
-    if (/^\s/.test(header[index] ?? '')) last = index;
+    if (/^(?:\s|- )/.test(header[index] ?? '')) last = index;
     else break;
   }
+  const indent =
+    header
+      .slice(at + 1, last + 1)
+      .map((line) => /^(\s*)- /.exec(line)?.[1])
+      .find((spaces) => spaces !== undefined) ?? '  ';
   if (header.slice(at + 1, last + 1).some((line) => line.trimStart().startsWith('- {')))
     throw new Error(
       'participants-journal-is-flow-form: this writer appends block entries, and reshaping the journal ' +
         'to append to it would change what the document looks like — add the entry by hand.',
     );
-  return { header, at, last };
+  return { header, at, last, indent };
 }
 
-/** The block rows of one journal entry, its time read by the caller. */
-export function participantEntry(identity: Participant, stamp: string): string[] {
+/** The block rows of one journal entry, its time read by the caller, as far in as the rows above it. */
+export function participantEntry(
+  identity: Participant,
+  stamp: string,
+  indent: string,
+): string[] {
   const scalar = (prefix: string, value: string | null) => {
     const quoted = `${prefix}${JSON.stringify(value)}`;
     return unquotedHeaderLine(quoted) ?? quoted;
   };
   return [
-    scalar('  - role: ', identity.role),
+    scalar(`${indent}- role: `, identity.role),
     ...Object.entries(identity)
       .filter(([key, value]) => key !== 'role' && key !== 'at' && value !== undefined)
-      .map(([key, value]) => scalar(`    ${key}: `, value)),
-    `    at: ${stamp}`,
+      .map(([key, value]) => scalar(`${indent}  ${key}: `, value)),
+    `${indent}  at: ${stamp}`,
   ];
 }
 

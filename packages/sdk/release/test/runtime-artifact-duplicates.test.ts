@@ -132,7 +132,7 @@ test('a runner and the guardian of one root keep the addons of their own StitchK
   expect(await Bun.file(path.join(refusedRoot, 'foreign.js')).exists()).toBe(false);
 }, 90_000);
 
-test.each(['0.154.0', '0.153.0', '0.146.0'])(
+test.each(['0.155.0', '0.154.0'])(
   'release engine bundles against the entrypoint StitchKit %s when it supplies required subpaths',
   async (version) => {
     const root = await tempRoot('release-wire-provider-');
@@ -145,7 +145,7 @@ test.each(['0.154.0', '0.153.0', '0.146.0'])(
     );
     const artifact = path.join(root, 'artifact');
     const entry = 'release-runner.js';
-    if (version === '0.146.0') {
+    if (version === '0.154.0') {
       const error = await buildRuntimeProgram({
         entrypoint,
         root: artifact,
@@ -154,10 +154,10 @@ test.each(['0.154.0', '0.153.0', '0.146.0'])(
       const diagnostics = error instanceof AggregateError ? error.errors.map(String) : [];
       /* The bundler names whichever newer StitchKit subpath or export it met first; the refusal names the versions. */
       expect(diagnostics.join('\n')).toContain(
-        'program-stitchkit-import-unavailable: stitchkit/program',
+        'program-stitchkit-import-unavailable: stitchkit/',
       );
       expect(error instanceof Error ? error.message : '').toMatch(
-        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.146\.0; stitchdevkit\/release needs stitchkit >=0\.153\.0 <1/,
+        /^runtime-program-stitchkit-unsupported: the entry resolves stitchkit 0\.154\.0; stitchdevkit\/release needs stitchkit >=0\.155\.0 <1/,
       );
       expect(await Bun.file(path.join(artifact, entry)).exists()).toBe(false);
       return;

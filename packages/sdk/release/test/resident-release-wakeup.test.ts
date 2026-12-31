@@ -105,8 +105,18 @@ setInterval(() => {}, 1_000);`,
   mode = 'available';
   await until(() => received.length > 0, 7000);
   await until(async () => (await readReleaseWakeupAck(f.stateRoot)) !== null);
-  expect(received[0]?.cursor).toMatch(/^nro1_/);
-  expect(received[0]?.seq).toBeGreaterThan(1);
+  const change = received.find(({ cursor }) => cursor.startsWith('nro1_'));
+  expect(change?.seq).toBeGreaterThan(1);
+  /* The release itself comes on the same topic, and it was not lost with the broker either. */
+  await until(() => received.some(({ cursor }) => cursor.startsWith('rhm1_')));
+  const news = received.filter(({ cursor }) => cursor.startsWith('rhm1_'));
+  expect(news.map(({ data }) => JSON.parse(data))).toMatchObject([
+    {
+      schema: 'node-release-news/v1',
+      node: 'fixture',
+      releases: [{ kind: 'deployment', outcome: 'running' }],
+    },
+  ]);
   expect((await readLifecycleDelivery(f.profile.stateRoot))?.status).toBe('delivered');
   const reply = await callResidentNodeRead(
     residentNodeReadRequest({

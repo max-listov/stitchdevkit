@@ -7,8 +7,11 @@ import type { WorkOwner } from 'stitchkit/service-host/work';
 import { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
-import type { RunProgressKind } from '../../../src/run-progress-contract.ts';
+import { isMissing, readTextOrNull } from '../../../src/fs-presence.ts';
+import type {
+  RunProgressKind,
+  RunProgressVisibility,
+} from '../../../src/run-progress-contract.ts';
 import type { OutOfTurnWord } from '../../../src/run-times.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { withAdmissionLock } from './admission-lock.ts';
@@ -17,6 +20,12 @@ import {
   observeAdmissionProcess,
   type ProcessInstanceProbe,
 } from './admission-process.ts';
+import {
+  placesAsWritten,
+  readRunAdmissions,
+  runQueueFile,
+  untilPlacesChange,
+} from './admission-registry.ts';
 import {
   type DeliveryStanding,
   type DeliveryTurn,
@@ -31,12 +40,21 @@ import { RunBudgetSchema } from './envelope-contract.ts';
 import { recordRunArrival } from './queue-arrivals.ts';
 import {
   acquireRunWaiterLease,
+  adoptRunWaiterLease,
+  type HeldLease,
   probeRunWaiterLease,
   removeRunWaiterLease,
 } from './queue-lease.ts';
 import { type RunDescription, readRunDescription } from './run-description.ts';
-import { NOTHING_EXPECTED, type RunExpected, readLineExpected } from './run-expected.ts';
+import {
+  NOTHING_EXPECTED,
+  type RunExpectation,
+  type RunExpected,
+  readLineExpected,
+  sayExpectedAnew,
+} from './run-expected.ts';
 import { hasAged, orderRunWaiters } from './run-line-order.ts';
+import { giveRunNumber, leaveWithRunNumber, settleRunNumbers } from './run-number.ts';
 import {
   hasRunOrigin,
   type RunInitiator,
@@ -45,12 +63,15 @@ import {
 } from './run-origin.ts';
 import { removeRunWaiterMeta, writeRunWaiterMeta } from './run-place-record.ts';
 import {
+  type RaiseWord,
   type RunRaises,
   raisedByWord,
   readRunRaises,
   settleRunRaises,
   writeRunRaises,
 } from './run-raises.ts';
+import { layToRest, leaveRunRest } from './run-rest.ts';
+import { supersedeRepeats, writeRunRepeat } from './run-supersede.ts';
 import { RunWorkloadError } from './workload/errors.ts';
 import type { RunScopeUnitSchema } from './workload/scope.ts';
 
@@ -96,10 +117,6 @@ const RunQueueSchema = z.strictObject({
   waiters: z.array(RunWaiterSchema),
 });
 
-export function runQueueFile(stateRoot: string): string {
-  return path.join(stateRoot, 'run-queue.json');
-}
-
 /** The line with the priority each run has; the file names the highest for the one a delivery made next. */
 async function readQueue(stateRoot: string): Promise<RunWaiter[]> {
   return withOwnPriority(
@@ -140,18 +157,17 @@ async function writeQueue(
   const file = runQueueFile(stateRoot);
   await mkdirExactMode(path.dirname(file), { mode: 0o750, recursive: true });
   /* Renamed over, as the holders' registry is: runs of two users share the directory. */
-  await writeFileAtomic(
-    file,
-    `${JSON.stringify(
-      RunQueueSchema.parse({
-        schema: 'run-queue/v1',
-        waiters: withNextFirst(waiters, await readDeliveryTurn(stateRoot)),
-      }),
-      null,
-      2,
-    )}\n`,
-    { mode: 0o640, durability: 'directory' },
-  );
+  const text = `${JSON.stringify(
+    RunQueueSchema.parse({
+      schema: 'run-queue/v1',
+      waiters: withNextFirst(waiters, await readDeliveryTurn(stateRoot)),
+    }),
+    null,
+    2,
+  )}\n`;
+  /* Every ask settles the line; only a line that is another one now wakes those who wait in it. */
+  if ((await readTextOrNull(file)) === text) return;
+  await writeFileAtomic(file, text, { mode: 0o640, durability: 'directory' });
 }
 
 /** Teardown wait budget when removing our own waiter entry from `run-queue.json`. */
@@ -283,6 +299,9 @@ export async function settleRunLine(
     /** The admissions alive now, so a mark of a holder that is gone goes with it. */
     holders?: ReadonlySet<string>;
     deliveryLimitMs?: number;
+    /** The run of the line that asks, and what it says of itself now. */
+    waitId?: string;
+    expected?: RunExpectation;
   } = {},
 ): Promise<{
   line: RunWaiter[];
@@ -312,7 +331,12 @@ export async function settleRunLine(
   await writeSettled(stateRoot, settled);
   if (line.some((waiter, index) => waiter !== alive[index]))
     await writeQueue(stateRoot, line);
-  const expected = await readLineExpected(stateRoot, line);
+  const { waitId, expected: asks } = probe;
+  const said = await readLineExpected(stateRoot, line);
+  const expected =
+    waitId !== undefined && asks && line.some((waiter) => waiter.waitId === waitId)
+      ? await sayExpectedAnew(stateRoot, said, { waitId, expected: asks })
+      : said;
   const turn = await readDeliveryTurn(stateRoot);
   const standing = await readDeliveryStanding(stateRoot, {
     line,
@@ -409,6 +433,80 @@ export interface RunLineEntry {
   leave: () => Promise<RunDescription | null>;
   /** Say in the entry how long the run waits now, when a raise of others made its wait longer. */
   extend: (waitSeconds: number) => Promise<void>;
+  /** The waiting runs of the same check whose place it took (`run-supersede.ts`). */
+  replaced: readonly RunWaiter[];
+  /** The pause before it asks again (`untilPlacesChange`). */
+  pause: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * Leave the asking to others and sleep: its lease, when the line lets it, or `null` when its turn may be
+   * near or nobody else is awake (`run-rest.ts`). Absent for an entry another process stands in the line for.
+   */
+  rest?: () => Promise<HeldLease | null>;
+}
+
+/** What a run does with its entry in the line. */
+function lineEntry(own: {
+  stateRoot: string;
+  waitId: string;
+  replaced: readonly RunWaiter[];
+  lease: HeldLease | null;
+}): RunLineEntry {
+  const { stateRoot, waitId, replaced, lease } = own;
+  /* What the last ask may have read: a place given back while the run asked ends the next pause at once. */
+  let asked: string | undefined;
+  return {
+    waitId,
+    replaced,
+    pause: async (ms, signal) => {
+      await untilPlacesChange(stateRoot, ms, signal, asked);
+      asked = await placesAsWritten(stateRoot);
+    },
+    extend: (waitSeconds) =>
+      withAdmissionLock({ stateRoot }, async () => {
+        const waiters = await readQueue(stateRoot);
+        await writeQueue(
+          stateRoot,
+          waiters.map((entry) =>
+            entry.waitId === waitId ? { ...entry, waitSeconds } : entry,
+          ),
+        );
+      }),
+    leave: async () => {
+      try {
+        return await leaveRunQueue({
+          stateRoot,
+          waitId,
+          waitMs: LEAVE_QUEUE_LOCK_WAIT_MS,
+        });
+      } finally {
+        await lease?.release();
+      }
+    },
+    ...(lease === null
+      ? {}
+      : {
+          rest: async () =>
+            (await withAdmissionLock({ stateRoot }, () =>
+              layToRest(stateRoot, { waitId, now: new Date() }),
+            ))
+              ? lease
+              : null,
+        }),
+  };
+}
+
+/**
+ * The entry of a run that slept (`run-rest-program.ts`), taken up again by the lease its process still holds;
+ * `null` when the line no longer has it.
+ */
+export async function resumeRunQueue(own: {
+  stateRoot: string;
+  waitId: string;
+  leaseFd: number;
+}): Promise<RunLineEntry | null> {
+  const { stateRoot, waitId, leaseFd } = own;
+  const lease = await adoptRunWaiterLease(stateRoot, waitId, leaseFd);
+  return lease === null ? null : lineEntry({ stateRoot, waitId, replaced: [], lease });
 }
 
 /** Stand in line: written under the admission lock, dead entries removed in the same step. */
@@ -432,12 +530,18 @@ export async function enterRunQueue(
     actor?: Actor | null;
     /** The word it asks to start out of turn by: it is raised by that word for as long as it waits. */
     outOfTurn?: OutOfTurnWord;
+    /** Why it goes first in the line without starting out of turn: a common check of a batch. */
+    goesFirst?: RaiseWord;
     /** What the node knows of its length, by which it stands in the line. */
-    expected?: Omit<RunExpected, 'passed'>;
+    expected?: RunExpectation;
     /** Shared resources the run declares with `--needs`, stored beside the waiter entry. */
     needs?: readonly string[];
     /** What it is for and will do, for a run that takes it from `leave` when it starts. */
     description?: RunDescription;
+    /** The history keeps such a run: it gets its number now, and readers of `visibility` are told of it. */
+    numbered?: { visibility: RunProgressVisibility };
+    /** What makes it the same check as another run (`repeatKeyOf`); without it, it is never taken for one. */
+    repeatKey?: string | null;
     pid?: number;
     now?: () => Date;
     signal?: AbortSignal;
@@ -451,11 +555,12 @@ export async function enterRunQueue(
       'run-waiter-unverifiable',
       'process lifetime is unavailable',
     );
-  const waiter = RunWaiterSchema.parse({
+  const arrivedAt = (input.now ?? (() => new Date()))().toISOString();
+  let waiter = RunWaiterSchema.parse({
     waitId: randomUUID(),
     pid,
     label: input.label,
-    waitingSince: (input.now ?? (() => new Date()))().toISOString(),
+    waitingSince: arrivedAt,
     waitSeconds: Math.max(1, Math.round(input.waitSeconds)),
     process: identity,
     ...(input.budget ? { budget: input.budget } : {}),
@@ -464,12 +569,13 @@ export async function enterRunQueue(
   });
   const preProbed = await preProbeQueueWaiters(input.stateRoot, input);
   /* Hold an O_CLOEXEC kernel lease only when registering this process itself (not synthetic test PIDs). */
-  const releaseWaiterLease =
+  const lease =
     input.pid === undefined && input.probeOwner === undefined
       ? await acquireRunWaiterLease(input.stateRoot, waiter.waitId)
       : null;
+  let replaced: readonly RunWaiter[];
   try {
-    await withAdmissionLock(input, async () => {
+    replaced = await withAdmissionLock(input, async () => {
       const existing = await readQueue(input.stateRoot);
       const alive = await living(existing, input, input.stateRoot, preProbed);
       const aliveIds = new Set(alive.map((entry) => entry.waitId));
@@ -479,6 +585,14 @@ export async function enterRunQueue(
           await removeRunWaiterLease(input.stateRoot, entry.waitId);
         }
       }
+      const raises = await readRunRaises(input.stateRoot);
+      const repeats = await supersedeRepeats(
+        input.stateRoot,
+        { pid, key: input.repeatKey },
+        alive,
+        raises,
+      );
+      if (repeats.since !== null) waiter = { ...waiter, waitingSince: repeats.since };
       const origin: RunOrigin = {
         task: input.task ?? null,
         initiator:
@@ -493,15 +607,40 @@ export async function enterRunQueue(
         ...(input.launchedBy ? { launchedBy: input.launchedBy } : {}),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(hasRunOrigin(origin) ? { origin } : {}),
-        expected: { ...NOTHING_EXPECTED, ...input.expected },
+        expected: {
+          ...NOTHING_EXPECTED,
+          ...input.expected,
+          passed: repeats.passed,
+          shortOfMemory: repeats.shortOfMemory,
+        },
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
         ...(input.description ? { description: input.description } : {}),
       });
-      const raises = await readRunRaises(input.stateRoot);
+      if (input.repeatKey)
+        await writeRunRepeat(input.stateRoot, waiter.waitId, {
+          key: input.repeatKey,
+          supersededBy: null,
+        });
+      if (input.numbered)
+        await giveRunNumber(input.stateRoot, {
+          id: randomUUID(),
+          waitId: waiter.waitId,
+          pid: waiter.pid,
+          process: waiter.process,
+          queuedAt: arrivedAt,
+          label: waiter.label,
+          project: waiter.project,
+          kind: input.kind ?? null,
+          task: input.task ?? null,
+          cwd: input.cwd ?? null,
+          visibility: input.numbered.visibility,
+        });
+      await settleRunNumbers(input.stateRoot);
+      const goesFirst = input.outOfTurn ?? input.goesFirst;
       const settled = settleRunRaises({
-        waiters: [...alive, waiter],
-        raises: input.outOfTurn
-          ? raisedByWord(raises, waiter, input.outOfTurn, input.actor ?? null)
+        waiters: [...alive.filter((entry) => !repeats.replaced.includes(entry)), waiter],
+        raises: goesFirst
+          ? raisedByWord(raises, waiter, goesFirst, input.actor ?? null)
           : raises,
         now: (input.now ?? (() => new Date()))(),
       });
@@ -510,41 +649,24 @@ export async function enterRunQueue(
       await recordRunArrival(input.stateRoot, {
         type: 'queued',
         token: waiter.waitId,
-        occurredAt: waiter.waitingSince,
+        occurredAt: arrivedAt,
         label: waiter.label,
         pid: waiter.pid,
         kind: input.kind ?? null,
         memoryMb: null,
       });
+      return repeats.replaced;
     });
   } catch (error) {
-    await releaseWaiterLease?.();
+    await lease?.release();
     throw error;
   }
-  return {
+  return lineEntry({
+    stateRoot: input.stateRoot,
     waitId: waiter.waitId,
-    extend: (waitSeconds) =>
-      withAdmissionLock({ stateRoot: input.stateRoot }, async () => {
-        const waiters = await readQueue(input.stateRoot);
-        await writeQueue(
-          input.stateRoot,
-          waiters.map((entry) =>
-            entry.waitId === waiter.waitId ? { ...entry, waitSeconds } : entry,
-          ),
-        );
-      }),
-    leave: async () => {
-      try {
-        return await leaveRunQueue({
-          stateRoot: input.stateRoot,
-          waitId: waiter.waitId,
-          waitMs: LEAVE_QUEUE_LOCK_WAIT_MS,
-        });
-      } finally {
-        await releaseWaiterLease?.();
-      }
-    },
-  };
+    replaced,
+    lease,
+  });
 }
 
 /** Leave the line. Idempotent: an entry removed twice is removed once. */
@@ -566,6 +688,11 @@ async function leaveRunQueue(input: {
           waiters.filter((waiter) => waiter.waitId !== input.waitId),
         );
       }
+      const { admissions } = await readRunAdmissions(input.stateRoot);
+      await leaveWithRunNumber(input.stateRoot, input.waitId, (id) =>
+        admissions.some(({ admissionId }) => admissionId === id),
+      );
+      await leaveRunRest(input.stateRoot, input.waitId, new Date());
       const description = await readRunDescription(input.stateRoot, input.waitId);
       await removeRunWaiterMeta(input.stateRoot, input.waitId);
       await removeRunWaiterLease(input.stateRoot, input.waitId);

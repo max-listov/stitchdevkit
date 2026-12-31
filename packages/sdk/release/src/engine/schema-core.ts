@@ -8,16 +8,6 @@ import {
 import { SourceGateOperationSchema } from '../build/source-gate-timing.ts';
 import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 
-export const ReleaseCommandSchema = z.enum([
-  'auto',
-  'prewarm',
-  'deploy',
-  'bootstrap',
-  'rehearse',
-  'rollback',
-  'verify',
-]);
-
 export const ReleaseStageSchema = z.enum([
   'sync',
   'prepare',

@@ -3,7 +3,7 @@ title: Updating DevKit with one command
 description: Operator commands, the declared delivery source and the verified installation of the node's signed surface.
 status: active
 created: 2026-10-02 21:27 +07:00
-updated: 2026-12-26 05:40 +04:00
+updated: 2026-12-30 16:18 +04:00
 type: architecture
 ---
 
@@ -116,7 +116,8 @@ on the node, and a field the previous engine does not know would stop everyone's
 
 ## Automatic machine update
 
-The installer installs the schedule regardless of the chosen workload manager. On Linux it is
+The installer installs the schedule regardless of the chosen workload manager. It is a clock because nobody can tell
+a node of a release: the authority is a page of GitHub, which announces nothing to a machine. On Linux it is
 `stitchdevkit-apps-update.timer` and `stitchdevkit-apps-update.service`: a check after boot and every
 15 minutes with a randomized delay of up to 5 minutes, and in `ExecStartPost` the service runs
 `node-dev-stand sweep` and `node-abandoned-runs` from the directory of the node's installed commands (`binRoot`),
@@ -422,7 +423,9 @@ path on the source; everything else is `source-read-failed` or `source-transfer-
 The quiescence of the previous generation is checked before the switch (`node/update/previous-writers.ts`,
 `node/update/process-table.ts`): processes with an executable or an argument in the directory of any
 generation of the library root except the one being installed (by path: a directory already removed from disk also
-counts). The updater, its parents and the main process of the resident read service do not count. The check runs before the candidate is built and again right before the
+counts). The updater, its parents and the main process of the resident read service do not count, and neither does a
+run in the node's queue with everything it started, whether it holds a place or stands in line
+(`node/update/node-runs.ts`, [why](./node-control-plane.md#runs-pass-the-switch)). The check runs before the candidate is built and again right before the
 switch, waiting up to 60 seconds; a live process after the deadline is `node-update-previous-writers-alive:
 pids-<pid>-…` (all pids with their command line are in the refusal record), an unreadable process
 table (the process directory, or the cmdline/status/cgroup of a listed process) is

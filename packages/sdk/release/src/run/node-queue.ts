@@ -4,6 +4,16 @@ import { ActorSchema } from '../../../src/actor.ts';
 import { RunProgressKindSchema } from '../../../src/run-progress-contract.ts';
 import { OutOfTurnGrantSchema } from '../../../src/run-times.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
+import {
+  type MachineMeters,
+  type MachineState,
+  MachineStateSchema,
+  NodeCompressorSchema,
+  readMachineLimits,
+  shownCompressor,
+  shownMachineState,
+  startsNobody,
+} from '../node/machine-overload.ts';
 import { deliveryLimitMs, resolveNodeQueueState } from '../node/run-policy.ts';
 import { readNodeSettings } from '../node/settings/node-settings.ts';
 import {
@@ -13,7 +23,9 @@ import {
 import { readRunLine } from './admission-queue.ts';
 import { readRunAdmissions } from './admission-registry.ts';
 import { describeDeliveryTurns, NodeQueueDeliverySchema } from './delivery-turn.ts';
+import { passedUntil } from './memory-turn.ts';
 import { probeRunHolderLease } from './queue-lease.ts';
+import { type RunBatch, RunBatchSchema, readRunBatches } from './run-batch.ts';
 import { readRunCwd } from './run-cwd.ts';
 import {
   describedRow,
@@ -30,6 +42,7 @@ import {
   RunResourceNameSchema,
   readAllRunNeeds,
 } from './run-needs.ts';
+import { readRunNumber } from './run-number.ts';
 import {
   RunInitiatorSchema,
   type RunOrigin,
@@ -100,6 +113,8 @@ export const NodeQueueHolderSchema = z.strictObject({
   outOfTurn: OutOfTurnGrantSchema.nullable(),
   /** It has the place kept for short runs, beside `concurrentRuns` ordinary ones. */
   shortPlace: z.boolean(),
+  /** It has the place of the resource it `needs` and no ordinary one, omitted when it has not. */
+  resourcePlace: z.literal(true).optional(),
   /** How long such a run usually takes, by the node's history; `null` when too few are known. */
   usualMs: z.int().min(0).nullable(),
   /** Exclusive shared resources declared with `--needs`, omitted when none. */
@@ -110,6 +125,11 @@ export type NodeQueueHolder = z.infer<typeof NodeQueueHolderSchema>;
 
 /** A run standing in the node's line, at the place it will be admitted in. */
 export const NodeQueueWaiterSchema = z.strictObject({
+  /**
+   * The number the run will have in its place and in the history, by which `readNodeRunChanges` tells of it.
+   * `null` for one that an earlier DevKit put in the line, or that the history does not keep.
+   */
+  id: z.uuid().nullable(),
   /** Its id in the line, by which it is raised (`node-run-queue raise --run <waitId>`). */
   waitId: z.uuid(),
   /** 1 is the run the next free place goes to. */
@@ -139,8 +159,21 @@ export const NodeQueueWaiterSchema = z.strictObject({
   raised: RunRaiseSchema.nullable(),
   /** Known to be short: it goes before the long runs, and may take a place kept for short ones. */
   short: z.boolean(),
+  /** It takes the place of the resource it `needs` and waits for no ordinary one, omitted when it does not. */
+  resourcePlace: z.literal(true).optional(),
   /** Why it goes as a long one; `null` for a short one, or when nobody asked (`earlierDevkit`). */
   whyLong: z.string().min(1).nullable(),
+  /**
+   * The memory it needs, and since when that is not free: runs that fit go before it `until` then, and nobody
+   * after that. Omitted when it was not refused for memory.
+   */
+  waitsForMemory: z
+    .strictObject({
+      bytes: z.int().positive(),
+      since: UtcInstantSchema,
+      until: UtcInstantSchema,
+    })
+    .optional(),
   /** How long such a run usually takes, by the node's history; `null` when too few are known. */
   usualMs: z.int().min(0).nullable(),
   /** About how long it still waits when every run takes its usual time; `null` when that is not known. */
@@ -189,6 +222,18 @@ export const NodeQueueSnapshotSchema = z.discriminatedUnion('status', [
     waiters: z.array(NodeQueueWaiterSchema),
     /** What is raised now, a project none of whose runs wait included. */
     raises: z.array(RunRaiseSchema),
+    /**
+     * Why no run that waits starts beside another one now, or what of the machine could not be measured;
+     * omitted when the machine has room, and when nobody waits.
+     */
+    machine: MachineStateSchema.optional(),
+    /**
+     * How much of the room for compressed memory is taken, whether anybody waits or not: at its end macOS stops.
+     * Omitted by an earlier DevKit.
+     */
+    compressor: NodeCompressorSchema.optional(),
+    /** The repositories whose runs only one session starts (`devkit batch`). Omitted by an earlier DevKit. */
+    batches: z.array(RunBatchSchema).optional(),
   }),
   z.strictObject({ status: z.literal('unmanaged'), observedAt: UtcInstantSchema }),
   z.strictObject({
@@ -234,13 +279,15 @@ function queueUnavailable(
 export async function readResolvedNodeQueue(
   node: NonNullable<Awaited<ReturnType<typeof resolveNodeQueueState>>>,
   observedAt: string,
-  input: ProcessInstanceProbe & { now?: () => Date },
+  input: ProcessInstanceProbe & { now?: () => Date; machine?: MachineMeters },
 ): Promise<NodeQueueSnapshot> {
   const stateRoot = node.stateRoot;
   let shortPlaces: number;
   let resourceLocks: Readonly<Record<string, string>>;
   let limitMs: number;
+  let machineLimits: ReturnType<typeof readMachineLimits>;
   try {
+    machineLimits = readMachineLimits(node.policyDirectory);
     limitMs = deliveryLimitMs(node.policyDirectory);
     shortPlaces = readNodeSettings(node.policyDirectory, (all) => all['short-places']);
     resourceLocks = readNodeSettings(
@@ -259,6 +306,7 @@ export async function readResolvedNodeQueue(
   let waiters: Awaited<ReturnType<typeof readRunLine>>['line'];
   let standing: Awaited<ReturnType<typeof readRunLine>>['standing'];
   let raises: RunRaises;
+  let batches: RunBatch[];
   let used: Awaited<ReturnType<typeof readUsedWords>>;
   let inShortPlace: string[];
   let expected: ReadonlyMap<string, RunExpected>;
@@ -271,6 +319,7 @@ export async function readResolvedNodeQueue(
     used = await readUsedWords(stateRoot);
     inShortPlace = await readShortPlace(stateRoot);
     expected = await readLineExpected(stateRoot, waiters);
+    batches = await readRunBatches(stateRoot);
   } catch (error) {
     return queueUnavailable(observedAt, 'queue-unreadable', error);
   }
@@ -279,20 +328,22 @@ export async function readResolvedNodeQueue(
   for (const entry of registry.admissions) {
     const leaseState = await probeRunHolderLease(stateRoot, entry.admissionId);
     if (leaseState === 'released') continue;
-    if (!(await admissionProcessIsHeld(entry, input))) continue;
+    /* The kernel has said it. The process is asked where it has not, and on macOS each question starts a `ps`. */
+    const isProven = leaseState === 'held' && input.probeOwner === undefined;
+    if (!isProven && !(await admissionProcessIsHeld(entry, input))) continue;
     let place: Awaited<ReturnType<typeof readRunPlaceRecord>>;
     let launcher: Awaited<ReturnType<typeof readRunLauncherRecord>>;
     let cwd: string | null;
     let origin: RunOrigin;
     let described: RunDescription | null;
-    let usualMs: number | null;
+    let known: RunExpected | null;
     try {
       place = await readRunPlaceRecord(stateRoot, entry.admissionId);
       launcher = await readRunLauncherRecord(stateRoot, entry.admissionId);
       cwd = await readRunCwd(stateRoot, entry.admissionId);
       origin = await readRunOrigin(stateRoot, entry.admissionId);
       described = await readRunDescription(stateRoot, entry.admissionId);
-      usualMs = (await readRunExpected(stateRoot, entry.admissionId))?.usualMs ?? null;
+      known = await readRunExpected(stateRoot, entry.admissionId);
     } catch (error) {
       return queueUnavailable(observedAt, 'registry-unreadable', error);
     }
@@ -316,7 +367,8 @@ export async function readResolvedNodeQueue(
       raised: raiseOf(raises, entry.admissionId),
       outOfTurn: wordOfHolder(used, entry.admissionId),
       shortPlace: inShortPlace.includes(entry.admissionId),
-      usualMs,
+      ...(known?.resourcePlace ? { resourcePlace: true } : {}),
+      usualMs: known?.usualMs ?? null,
     });
   }
   let holderNeeds: Map<string, readonly string[]>;
@@ -351,15 +403,18 @@ export async function readResolvedNodeQueue(
   const lengths = waiters.map(({ waitId }) => ({
     short: expected.get(waitId)?.short ?? false,
     usualMs: expected.get(waitId)?.usualMs ?? null,
+    resourcePlace: expected.get(waitId)?.resourcePlace ?? false,
   }));
   const waits = estimateRunWaits({
     concurrentRuns: node.concurrentRuns,
     shortPlaces,
-    holders: holders.map(({ usualMs, shortPlace, admittedAt }) => ({
-      usualMs,
-      shortPlace,
-      elapsedMs: Math.max(0, Date.parse(observedAt) - Date.parse(admittedAt)),
-    })),
+    holders: holders
+      .filter(({ resourcePlace }) => resourcePlace !== true)
+      .map(({ usualMs, shortPlace, admittedAt }) => ({
+        usualMs,
+        shortPlace,
+        elapsedMs: Math.max(0, Date.parse(observedAt) - Date.parse(admittedAt)),
+      })),
     waiters: lengths,
   });
   const waitsForResource = (waitId: string) => {
@@ -379,13 +434,26 @@ export async function readResolvedNodeQueue(
   } catch (error) {
     return queueUnavailable(observedAt, 'queue-unreadable', error);
   }
+  const compressor = await shownCompressor(stateRoot, input.machine);
+  const machine: MachineState | null =
+    waiters.length === 0
+      ? null
+      : await shownMachineState(stateRoot, machineLimits, {
+          ...input.machine,
+          compressor,
+        });
+  /* When the machine is less busy nobody knows, so no time is said while it holds the next run back. */
+  const heldByMachine =
+    machine?.status === 'overloaded' && (holders.length > 0 || startsNobody(compressor));
   const queueWaiters: NodeQueueWaiter[] = [];
   for (const [index, waiter] of waiters.entries()) {
     let meta: Awaited<ReturnType<typeof readRunWaiterMeta>>;
     let described: RunDescription | null;
     let cwd: string | null;
     let origin: RunOrigin;
+    let id: string | null;
     try {
+      id = await readRunNumber(stateRoot, waiter.waitId);
       meta = await readRunWaiterMeta(stateRoot, waiter.waitId);
       cwd = await readRunCwd(stateRoot, waiter.waitId);
       origin = await readRunOrigin(stateRoot, waiter.waitId);
@@ -396,7 +464,9 @@ export async function readResolvedNodeQueue(
     const needs = waiterNeeds.get(waiter.waitId);
     const waitingForResource = waitsForResource(waiter.waitId);
     const deliveries = expected.get(waiter.waitId)?.deliveries ?? [];
+    const short = expected.get(waiter.waitId)?.shortOfMemory ?? null;
     queueWaiters.push({
+      id,
       waitId: waiter.waitId,
       position: index + 1,
       label: waiter.label,
@@ -413,8 +483,17 @@ export async function readResolvedNodeQueue(
       ...describedRow(described),
       raised: raiseCovering(active, waiter),
       short: lengths[index]?.short ?? false,
+      ...(lengths[index]?.resourcePlace ? { resourcePlace: true } : {}),
       usualMs: lengths[index]?.usualMs ?? null,
-      expectedWaitMs: waits[index] ?? null,
+      expectedWaitMs: heldByMachine || short !== null ? null : (waits[index] ?? null),
+      ...(short === null
+        ? {}
+        : {
+            waitsForMemory: {
+              ...short,
+              until: passedUntil(waiter, short.since, standing).toISOString(),
+            },
+          }),
       whyLong: expected.get(waiter.waitId)?.whyLong ?? null,
       earlierDevkit: !expected.has(waiter.waitId),
       ...(needs && needs.length > 0 ? { needs: [...needs] } : {}),
@@ -431,5 +510,8 @@ export async function readResolvedNodeQueue(
     holders,
     waiters: queueWaiters,
     raises: active,
+    ...(machine === null ? {} : { machine }),
+    compressor,
+    batches,
   });
 }

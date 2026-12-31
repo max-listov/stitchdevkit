@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { z } from 'zod';
 import { commandText, runFiniteCommand } from '../../../src/command.ts';
 import { readdirOrEmpty, readTextOrNull, statOrNull } from '../../../src/fs-presence.ts';
 import { ReleaseRefusal } from '../contract/release-refusal.ts';
 import { RELEASE_PASSPORT_FILE } from '../release/passport-read.ts';
+import type { AppTreeSnapshot } from './app-tree-snapshot.ts';
 
 /**
  * What expanding a short declaration reads of its repository: files by project-relative path, the
@@ -20,15 +20,6 @@ export interface AppTree {
   /** The top-level paths a release ships when the declaration names none. */
   shippingPaths(): Promise<string[]>;
 }
-
-export const AppTreeSnapshotSchema = z.strictObject({
-  schema: z.literal('app-tree/v1'),
-  files: z.record(z.string(), z.string().nullable()),
-  globs: z.record(z.string(), z.array(z.string())),
-  shippingPaths: z.array(z.string()).optional(),
-});
-/** The answers an expansion got from its tree, which the release runner built from it carries. */
-export type AppTreeSnapshot = z.infer<typeof AppTreeSnapshotSchema>;
 
 export function liveAppTree(root: string): AppTree {
   return {

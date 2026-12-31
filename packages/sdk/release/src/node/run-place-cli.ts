@@ -1,4 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { signalExitStatus } from '../../../src/command.ts';
 import { commandsOf } from '../../../src/doctor-run-queue-shell.ts';
@@ -8,6 +9,7 @@ import type { RunFacts } from '../../../src/run-record.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { TerminalCommandSignal } from '../../../src/terminal-command.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
+import { guardHookRefusal } from '../run/command-guard.ts';
 import { withNamedRun } from '../run/named-run.ts';
 import { describeOutsideQueue } from '../run/outside-queue.ts';
 import { isBuildCommand } from '../run/outside-queue-builds.ts';
@@ -21,17 +23,15 @@ import { nodeRunProgressRoot } from '../run/run-history.ts';
 import { RunWorkloadError } from '../run/workload/errors.ts';
 import { KernelFileLockTimeoutError } from '../system/kernel-file-lock.ts';
 import { runShardedBunTest, runShardedBunTestInNodePlace } from './bun-test-shards.ts';
+import type { CommandRest } from './command-rest.ts';
 import { countedByName, countingCommand, uncountedProgress } from './counted-progress.ts';
 import { heldNodeRun } from './held-run.ts';
+import { knownFailure } from './known-failure.ts';
 import { runHistoryCli } from './run-history-cli.ts';
 import { NodeRunInterruptedError } from './run-place.ts';
-import {
-  parseRunArguments,
-  RUN_USAGE,
-  type RunArguments,
-  shardOptionsOf,
-} from './run-place-args.ts';
+import { parseRunArguments, RUN_USAGE, type RunArguments } from './run-place-args.ts';
 import { runInNodePlace, runNodeRunCommand } from './run-place-command.ts';
+import { shardOptionsOf } from './run-shard-args.ts';
 import { readRunStepPlan, runStepPlanInNodePlace } from './run-step-plan.ts';
 import {
   COMMAND_NOT_STARTED_PREFIX,
@@ -40,6 +40,8 @@ import {
 } from './script-run.ts';
 import { NodeStateLockTimeoutError } from './state-lock.ts';
 
+/** What the hook of a shell command ends with when the command must not start. */
+const HOOK_REFUSED_EXIT = 2;
 /** A command line that names no run: the caller's error, told apart from the command's own code. */
 const USAGE_EXIT = 64;
 /** The run was interrupted from the terminal while it waited for its place: what a shell reports for SIGINT. */
@@ -56,10 +58,18 @@ function formatNotStartedLine(message: string): string {
     : `${COMMAND_NOT_STARTED_PREFIX}${firstLine}`;
 }
 
+/** What a run was, for those who are told when it has ended. */
+interface RanRun {
+  label?: string;
+  projectId?: string | undefined;
+}
+
 export interface RunNodePlaceCliOptions {
   readonly run?: typeof runInNodePlace;
   readonly namedRunDirectory?: string;
   readonly onStepOutput?: StepOutputObserver;
+  /** Named by the process of the command itself: while it waits it may sleep (`command-rest.ts`). */
+  readonly rest?: CommandRest;
 }
 
 /**
@@ -72,33 +82,43 @@ export async function runNodePlaceCli(
   args: readonly string[],
   options: RunNodePlaceCliOptions = {},
 ): Promise<number> {
-  const ran: { label?: string } = {};
+  const ran: RanRun = {};
   try {
     return await runPlaceCommand(args, options, ran);
   } finally {
+    /* Out of the line already, unless something failed before the run took up its wait again. */
+    await options.rest?.resumed?.entry.leave();
     if (ran.label !== undefined)
-      await tellWaitingTasks(ran.label, options.namedRunDirectory);
+      await tellWaitingTasks(ran.label, ran.projectId, options.namedRunDirectory);
   }
 }
 
+/** Where the runs are kept: of this node, or beside the named runs a caller keeps elsewhere. */
+const progressRootOf = async (namedRuns: string | undefined): Promise<string> =>
+  namedRuns === undefined
+    ? await nodeRunProgressRoot()
+    : path.join(path.dirname(namedRuns), 'run-progress');
+
 /** Write what the run said into the tasks that wait for it. It never changes the outcome of the run. */
-async function tellWaitingTasks(label: string, namedRuns: string | undefined) {
+async function tellWaitingTasks(
+  label: string,
+  project: string | undefined,
+  namedRuns: string | undefined,
+) {
   const report = (line: string) => console.error(`→ ${line}`);
   try {
     // load-on-demand: the reader of tasks is needed when the run has ended, not to start it.
-    const { describeSettled, tellTaskChecks } = await loadOnDemand(
+    const { tellTaskChecks } = await loadOnDemand(
       () => import('../../../quality/src/task-check-result.ts'),
     );
-    const settled = await tellTaskChecks({
+    const said = await tellTaskChecks({
       cwd: process.cwd(),
-      progressRoot:
-        namedRuns === undefined
-          ? await nodeRunProgressRoot()
-          : path.join(path.dirname(namedRuns), 'run-progress'),
+      progressRoot: await progressRootOf(namedRuns),
       environment: Bun.env,
       label,
+      ...(project === undefined ? {} : { project }),
     });
-    for (const task of settled) for (const line of describeSettled(task)) report(line);
+    for (const line of said) report(line);
   } catch (error) {
     report(
       `the tasks that wait for "${label}" were not written: ${error instanceof Error ? error.message : String(error)}`,
@@ -135,9 +155,9 @@ async function factsWithDeliveries(
 async function runPlaceCommand(
   args: readonly string[],
   options: RunNodePlaceCliOptions,
-  ran: { label?: string },
+  ran: RanRun,
 ): Promise<number> {
-  const { run = runInNodePlace, namedRunDirectory, onStepOutput } = options;
+  const { run = runInNodePlace, namedRunDirectory, onStepOutput, rest } = options;
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(RUN_USAGE);
     return 0;
@@ -148,6 +168,11 @@ async function runPlaceCommand(
       writeError: (line) => console.error(line),
       ...(onStepOutput ? { onStepOutput } : {}),
     });
+  if (args.length === 1 && args[0] === 'guard') {
+    const refusal = await guardHookRefusal(await Bun.stdin.text(), process.cwd());
+    if (refusal !== null) console.error(refusal);
+    return refusal === null ? 0 : HOOK_REFUSED_EXIT;
+  }
   let parsed: RunArguments;
   try {
     parsed = parseRunArguments(args);
@@ -158,8 +183,21 @@ async function runPlaceCommand(
   const { label, projectId, kind, task, memoryMb } = parsed;
   // The command owns stdout. Runner diagnostics go to stderr in either mode.
   const report = (line: string) => console.error(line);
+  /* Asked before the line, and not again by a run that slept in it. */
+  if (parsed.unlessFailed !== undefined && !rest?.resumed) {
+    const failure = await knownFailure({
+      checks: parsed.unlessFailed,
+      project: projectId,
+      cwd: process.cwd(),
+      progressRoot: await progressRootOf(namedRunDirectory),
+    });
+    if (failure !== null) {
+      console.error(formatNotStartedLine(failure));
+      return RUN_REFUSED_EXIT;
+    }
+  }
   let commandStarted = false;
-  if (kind !== 'wait') ran.label = label;
+  if (kind !== 'wait') Object.assign(ran, { label, projectId });
   const facts = await factsWithDeliveries(parsed, report);
   try {
     if (kind === 'wait')
@@ -177,6 +215,7 @@ async function runPlaceCommand(
       ...(task === undefined ? {} : { task }),
       ...(facts === undefined ? {} : { facts }),
       ...(memoryMb === undefined ? {} : { memoryMb }),
+      ...(parsed.heavy ? { heavy: true } : {}),
     };
     /* What the run is for may be said anew while it waits, and the next attempt goes on with it. */
     let said: RunDescription | null = null;
@@ -210,10 +249,15 @@ async function runPlaceCommand(
           ...(task === undefined ? {} : { task }),
           ...(facts === undefined ? {} : { facts }),
           ...(memoryMb === undefined ? {} : { memoryMb }),
+          ...(parsed.heavy ? { heavy: true } : {}),
           ...(parsed.observeOnly ? { observeOnly: true } : {}),
           ...(parsed.wait ? { wait: parsed.wait } : {}),
           ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
           ...(parsed.needs ? { needs: parsed.needs } : {}),
+          /* A plan that came through standard input or a pipe cannot be read again. */
+          ...(rest && parsed.planPath !== '-' && statSync(parsed.planPath).isFile()
+            ? { rest }
+            : {}),
           runtimeMaxSeconds: RUN_RUNTIME_MAX_SECONDS,
           ...(namedRunDirectory === undefined ? {} : { namedRunDirectory }),
           onStart: () => {
@@ -281,6 +325,7 @@ async function runPlaceCommand(
           ...(parsed.wait ? { wait: parsed.wait } : {}),
           ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
           ...(parsed.needs ? { needs: parsed.needs } : {}),
+          ...(rest ? { rest } : {}),
           onStart: () => {
             commandStarted = true;
           },
@@ -330,6 +375,7 @@ async function runPlaceCommand(
           ...(parsed.outOfTurn ? { outOfTurn: parsed.outOfTurn } : {}),
           ...(parsed.needs ? { needs: parsed.needs } : {}),
           ...describedBy(parsed, said),
+          ...(rest && attempt === 1 ? { rest } : {}),
           described: (description) => {
             said = description;
           },

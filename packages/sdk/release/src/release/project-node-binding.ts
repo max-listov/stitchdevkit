@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { readBoundedRegularFile } from '../../../src/bounded-file.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
+import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import {
   type ReleaseObservationIdentity,
   resolveReleaseObservationIdentity,
@@ -28,11 +29,7 @@ import {
   deploymentBindingRelativePath,
   judgeDeploymentBindingText,
 } from '../node/policy/deployment-binding-contract.ts';
-import {
-  installNodeFile,
-  NODE_FILE_HISTORY_DIRECTORY,
-} from '../node/policy/install-file.ts';
-import { askNodeDeploymentFacts, type NodeAsk } from '../transports/node-ask.ts';
+import type { NodeAsk } from '../transports/node-ask.ts';
 
 const MAX_BINDING_BYTES = 65_536;
 
@@ -86,12 +83,12 @@ export class ReleaseNodeBindingRefusal extends ReleaseRefusal {
   }
 }
 
-function historyDirectory(context: ReleaseNodeBindingContext): string {
+function historyDirectory(context: ReleaseNodeBindingContext, name: string): string {
   return path.join(
     hostAppsPlatformPaths(
       context.targetRoot === undefined ? {} : { targetRoot: context.targetRoot },
     ).stateRoot,
-    NODE_FILE_HISTORY_DIRECTORY,
+    name,
   );
 }
 
@@ -163,7 +160,12 @@ export async function releaseMachineProject(input: {
         sshHost: binding.node,
         ...(input.project.sshAgent ? { sshAgent: input.project.sshAgent } : {}),
       };
-  const answer = await (input.context.askNode ?? askNodeDeploymentFacts)({
+  // load-on-demand: only a release machine asks a node; a runner on the node reads its own facts.
+  const ask =
+    input.context.askNode ??
+    (await loadOnDemand(() => import('../transports/node-ask.ts')))
+      .askNodeDeploymentFacts;
+  const answer = await ask({
     identity,
     environmentLink: input.project.environmentLink,
     node,
@@ -263,10 +265,14 @@ export async function runBindCommand(input: {
     }
     return 1;
   }
+  // load-on-demand: `bind` alone writes a file of the node's policy.
+  const { installNodeFile, NODE_FILE_HISTORY_DIRECTORY } = await loadOnDemand(
+    () => import('../node/policy/install-file.ts'),
+  );
   const lines = await installNodeFile(
     { name, text },
     configDir,
-    historyDirectory(input.context),
+    historyDirectory(input.context, NODE_FILE_HISTORY_DIRECTORY),
     (input.context.now ?? (() => new Date()))(),
     'devkit bind',
   );

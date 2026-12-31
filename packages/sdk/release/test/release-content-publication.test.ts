@@ -34,6 +34,7 @@ test('package conductor carries committed content and sealed task composition th
     sha,
     version: '1.2.3',
     stages: ['ci', 'publish'],
+    publishStage: 'publish',
     ciUrl: null,
     releaseUrl: null,
     repositoryRoot,

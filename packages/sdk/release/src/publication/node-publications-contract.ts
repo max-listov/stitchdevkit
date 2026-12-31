@@ -5,12 +5,16 @@ import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 /** How long a publication stays in the answer after its last word. */
 export const NODE_PUBLICATION_RETENTION_MS = 10 * 60_000;
 
-/** `aborted`: the publisher is gone and never said how the run ended. */
+/**
+ * `aborted`: the publisher is gone and never said how the run ended. `paused`: a part of the release is done
+ * and the next one has not begun.
+ */
 export const NodePublicationStateSchema = z.enum([
   'running',
   'verified',
   'failed',
   'aborted',
+  'paused',
 ]);
 export type NodePublicationState = z.infer<typeof NodePublicationStateSchema>;
 
@@ -89,7 +93,9 @@ export const NodePublicationSchema = z.strictObject({
   /** `null` when the beginning of the run is not in the part of the journal that was read. */
   startedAt: UtcInstantSchema.nullable(),
   updatedAt: UtcInstantSchema,
-  /** `null` for a run in flight and for an aborted one: nobody recorded when it died. */
+  /** When the version came out; `null` while it has not, and when the publisher does not say. */
+  publishedAt: UtcInstantSchema.nullable(),
+  /** `null` for a run in flight or paused, and for an aborted one: nobody recorded when it died. */
   finishedAt: UtcInstantSchema.nullable(),
   /** From the stage durations of the last verified publication of the package; `null` when unknown. */
   expectedFinishAt: UtcInstantSchema.nullable(),

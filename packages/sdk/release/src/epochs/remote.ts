@@ -10,10 +10,10 @@ import {
   type EpochBaseline,
   type EpochOpenRequest,
   type EpochOpenResult,
-  type ExtraLogDeclaration,
   type ResetOutcome,
   type ResetPreview,
 } from './baseline-contract.ts';
+import type { ExtraLogDeclaration } from './declaration-contract.ts';
 import {
   type NodeEpochRefusalCode,
   type NodeEpochRequest,

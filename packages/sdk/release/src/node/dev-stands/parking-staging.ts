@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { rename, rmdir } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { anchoredChild, heldDirectoryIs } from '../../../../src/anchored-path.ts';
 import { sha256Hex } from '../../../../src/canonical-json.ts';
 import {
@@ -10,6 +9,7 @@ import {
   lstatOrNullSync,
   readTextOrNullSync,
 } from '../../../../src/fs-presence.ts';
+import { writeProjectFile } from '../../../../src/project-file.ts';
 import { directoryOpenFlags } from './anchored-walk.ts';
 import { DevStandError } from './errors.ts';
 import { DEV_STAND_PARKING_PREFIX } from './recoverable-path-validation.ts';
@@ -393,7 +393,7 @@ async function ensureGitLocalExclude(gitDir: string): Promise<boolean> {
     mkdirSync(infoDir, { recursive: true });
     const prefix = existing.length === 0 || existing.endsWith('\n') ? '' : '\n';
     const nextContent = `${existing}${prefix}${GIT_EXCLUDE_PATTERN}\n`;
-    await writeFileAtomic(excludeFile, nextContent, { durability: 'file' });
+    await writeProjectFile(excludeFile, nextContent, { durability: 'file' });
     return true;
   } catch {
     // tolerates: read-only git metadata cannot record local exclude; caller fails closed.

@@ -335,6 +335,8 @@ export const QUALITY_SUBPATHS: PublicList = {
   './backlog': null,
   './backlog/browser': null,
   './document-blocks': null,
+  './work-file':
+    'the program that shows a work reads its file with the same function as the check',
   './requirements': null,
   './policy': null,
 };

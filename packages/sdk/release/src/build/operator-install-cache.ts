@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile, rename, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
+import { runFolder } from '../../../src/devkit-folders.ts';
 import {
   DirectoryBytesUnavailable,
   measureDirectoryBytes,
@@ -35,17 +35,8 @@ const GenerationsSchema = z.strictObject({
 });
 
 /** Where the disposable installs of this user keep the packages they downloaded. */
-export function operatorInstallCacheRoot(
-  environment: { home?: string; cacheHome?: string } = {},
-): string {
-  return path.join(
-    environment.cacheHome ??
-      Bun.env.XDG_CACHE_HOME ??
-      path.join(environment.home ?? os.homedir(), '.cache'),
-    'stitchdevkit',
-    'install-cache',
-  );
-}
+const operatorInstallCacheRoot = (): string =>
+  path.join(runFolder('cache', Bun.env), 'install-cache');
 
 function layout(root: string) {
   return {

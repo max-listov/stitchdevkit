@@ -14,7 +14,8 @@ import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts'
 import { ReleaseInvocationIdSchema } from '../contract/observation.ts';
 import { holderIsGone, type ProcessOwnerProbe } from '../process/process-owner-probe.ts';
 import type { ReleaseLayout } from './layout.ts';
-import { ReleaseCommandSchema, ReleaseStageSchema } from './schema-core.ts';
+import { ReleaseCommandSchema } from './release-command-name.ts';
+import { ReleaseStageSchema } from './schema-core.ts';
 
 export const ActiveReleaseControlSchema = z.object({
   schemaVersion: z.literal(1),

@@ -7,29 +7,56 @@ import {
   sampleShardMemory,
 } from '../src/node/bun-test-shard-memory.ts';
 import {
+  type ProcessTable,
+  parsePsTable,
+  readProcessTable,
+} from '../src/system/process-table.ts';
+import {
   childProcessIds,
   isProcessTreeMemorySupported,
-  processTreeResidentBytes,
+  processTreeMemoryBytes,
 } from '../src/system/process-tree-memory.ts';
 
 const tempRoot = temporaryRoots();
 
+test('whoever asks for the processes of a Mac while they are read takes the same table', async () => {
+  const answer = Promise.withResolvers<ProcessTable>();
+  const table: ProcessTable = new Map();
+  let started = 0;
+  const read = () => {
+    started += 1;
+    return answer.promise;
+  };
+  const asked = [1, 2, 3].map(() => readProcessTable(read));
+  answer.resolve(table);
+  for (const answered of await Promise.all(asked)) expect(answered).toBe(table);
+  expect(started).toBe(1);
+  /* A later one reads anew, and a failure is not kept. */
+  await expect(
+    readProcessTable(() => Promise.reject(new Error('ps exited 1'))),
+  ).rejects.toThrow('ps exited 1');
+  const next: ProcessTable = new Map();
+  expect(await readProcessTable(async () => next)).toBe(next);
+});
+
 describe('platform-branched process-tree and shard memory sampling', () => {
-  test('darwin samples process trees via ps without reading /proc or spamming sample errors', async () => {
+  test('darwin samples process trees via the process table without reading /proc or spamming sample errors', async () => {
     expect(isProcessTreeMemorySupported('linux')).toBeTrue();
     expect(isProcessTreeMemorySupported('darwin')).toBeTrue();
     expect(isProcessTreeMemorySupported('win32')).toBeFalse();
 
-    const psFixture = [
-      '  100     1  10240',
-      '  101   100  20480',
-      '  102   101   5120',
-      '  200     1   4096',
-      '  300     1  99999',
-    ].join('\n');
-    const sums = await processTreeResidentBytes(new Set([100, 200]), {
+    const table = parsePsTable(
+      [
+        '  100     1  10240 0:01.00 00:10 /usr/local/bin/bun',
+        '  101   100  20480 0:01.00 00:10 tsc',
+        '  102   101   5120 0:01.00 00:10 tsc',
+        '  200     1   4096 0:01.00 00:10 bun',
+        '  300     1  99999 0:01.00 00:10 other',
+      ].join('\n'),
+    );
+    const sums = await processTreeMemoryBytes(new Set([100, 200]), {
       platform: 'darwin',
-      readPsTable: async () => psFixture,
+      readTable: async () => table,
     });
     expect(sums.get(100)).toBe((10240 + 20480 + 5120) * 1024);
     expect(sums.get(200)).toBe(4096 * 1024);
@@ -37,7 +64,7 @@ describe('platform-branched process-tree and shard memory sampling', () => {
     expect(
       await childProcessIds(100, {
         platform: 'darwin',
-        readPsTable: async () => psFixture,
+        readTable: async () => table,
       }),
     ).toEqual([101]);
 
@@ -64,7 +91,7 @@ describe('platform-branched process-tree and shard memory sampling', () => {
   test('unsupported platforms skip sampling cleanly without reading /proc while real sampler errors still report', async () => {
     expect(await childProcessIds(100, { platform: 'win32' })).toEqual([]);
     expect(
-      (await processTreeResidentBytes(new Set([100]), { platform: 'win32' })).size,
+      (await processTreeMemoryBytes(new Set([100]), { platform: 'win32' })).size,
     ).toBe(0);
 
     const root = await tempRoot('shard-memory-unsupported-');
@@ -118,7 +145,7 @@ describe('platform-branched process-tree and shard memory sampling', () => {
     });
     expect(children).toEqual([101]);
 
-    const resident = await processTreeResidentBytes(new Set([100]), {
+    const resident = await processTreeMemoryBytes(new Set([100]), {
       platform: 'linux',
       listPids: async () => ['100', '101', '102'],
       readProcFile: async (file) => {

@@ -12,6 +12,7 @@ import {
 } from '../src/engine/options-schema.ts';
 import { ReleaseAttemptSchema } from '../src/engine/outcome-schema.ts';
 import { runRelease } from '../src/engine/release.ts';
+import { ReleaseCommandSchema } from '../src/engine/release-command-name.ts';
 import { writeAttempt } from '../src/engine/run/attempt-record.ts';
 import {
   REHEARSED_BOUNDARY_DRIFT_MESSAGE,
@@ -24,11 +25,7 @@ import { abandonedReleaseSha } from '../src/engine/run/finalize.ts';
 import { accountedPrepareOperations } from '../src/engine/run/prepare-operations.ts';
 import { ROUTES } from '../src/engine/run/routes.ts';
 import { finishStageLog, runStage } from '../src/engine/run/stage-runner.ts';
-import {
-  ReleaseCommandSchema,
-  type ReleaseStage,
-  type ReleaseStageTiming,
-} from '../src/engine/schema-core.ts';
+import type { ReleaseStage, ReleaseStageTiming } from '../src/engine/schema-core.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 
 /** A release run opened on a real fixture, with the records it owns released again when the test ends. */

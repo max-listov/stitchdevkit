@@ -1617,6 +1617,7 @@ describe('runtime owner', () => {
       'search',
       'start',
       'target-logs',
+      'target-logs-follow',
       'transition-execute',
       'transition-preview',
       'update',

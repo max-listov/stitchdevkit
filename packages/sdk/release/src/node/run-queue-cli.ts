@@ -10,7 +10,9 @@ import { describeOutOfTurn, formatRunSeconds } from '../../../src/run-times.ts';
 import type { StepOutputObserver } from '../../../src/step-output.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
 import { hostAppsPlatformPaths } from '../host-apps/paths.ts';
+import { percent } from '../run/compressor-hold.ts';
 import { describeDeliveryName } from '../run/delivery-turn.ts';
+import { gib } from '../run/memory-turn.ts';
 import { readNodeRunProgress } from '../run/node-progress.ts';
 import {
   type NodeQueueHolder,
@@ -18,6 +20,7 @@ import {
   type NodeQueueWaiter,
   readNodeQueue,
 } from '../run/node-queue.ts';
+import { describeRunBatch } from '../run/run-batch.ts';
 import { lowerRuns, type RunRaiseRequest, raiseRuns } from '../run/run-raise-command.ts';
 import {
   describeRunRaise,
@@ -28,6 +31,7 @@ import {
 import { isWithinShortPlace, SHORT_RUN_SECONDS } from '../run/short-place.ts';
 import { sanitizeTerminalText } from '../terminal/terminal-presentation.ts';
 import { runNodeCommandMain } from './commands/answer.ts';
+import { startsNobody } from './machine-overload.ts';
 import {
   NodeCliUsageError,
   type NodeOptionKind,
@@ -107,11 +111,13 @@ const elapsedOf = (holder: NodeQueueHolder, observedAt: string): number =>
 
 /** Whether the holder takes none of the ordinary places, as the admission counts it. */
 const isBesideOrdinary = (holder: NodeQueueHolder, observedAt: string): boolean =>
-  holder.shortPlace && isWithinShortPlace(elapsedOf(holder, observedAt));
+  holder.resourcePlace === true ||
+  (holder.shortPlace && isWithinShortPlace(elapsedOf(holder, observedAt)));
 
 /** Why a holder did not take its place in the ordinary order, when it did not. */
 const markOf = (holder: NodeQueueHolder, observedAt: string): string => {
   const { outOfTurn, raised, shortPlace } = holder;
+  if (holder.resourcePlace) return ', in the place of its resource';
   return shortPlace
     ? isBesideOrdinary(holder, observedAt)
       ? ', in the short place'
@@ -148,8 +154,19 @@ const waiterNeedsOf = (waiter: NodeQueueWaiter): string => {
     : '';
 };
 
+/** Which place the run waits for, when it is not an ordinary one in its turn. */
+const lengthOf = ({ resourcePlace, short, whyLong }: NodeQueueWaiter): string =>
+  resourcePlace
+    ? ', light: takes the place of its resource'
+    : short
+      ? ', short'
+      : whyLong === null
+        ? ''
+        : `, long: ${whyLong}`;
+
 /** More names than this say less in one line; `devkit queue --json` has more. */
 const SHOWN_STEPS = 8;
+const SHOWN_TASKS = 4;
 
 const stepsOf = ({
   steps,
@@ -164,8 +181,12 @@ const stepsOf = ({
 const tasksOf = ({
   task,
   moreTasks = [],
-}: Pick<NodeQueueWaiter, 'task' | 'moreTasks'>): string =>
-  task === null ? '' : `, for ${[task, ...moreTasks].join(', ')}`;
+}: Pick<NodeQueueWaiter, 'task' | 'moreTasks'>): string => {
+  if (task === null) return '';
+  const tasks = [task, ...moreTasks];
+  const more = tasks.length - SHOWN_TASKS;
+  return `, for ${tasks.slice(0, SHOWN_TASKS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+};
 
 const activeWaitLine = (run: NodeRunProgress, observedAt: string): string => {
   const summary = summarizeRunProgress(run, new Date(observedAt));
@@ -192,6 +213,41 @@ const deliveryOf = ({ goesFirstFor, behindDelivery }: NodeQueueWaiter): string =
       ? `, behind ${describeDeliveryName(behindDelivery)}: from ${behindDelivery.until} it goes before the next run of it`
       : '';
 
+/** What memory it waits for, and whether the others still go before it. */
+const memoryOf = ({ waitsForMemory }: NodeQueueWaiter, observedAt: string): string =>
+  waitsForMemory === undefined
+    ? ''
+    : `, waits for ${gib(waitsForMemory.bytes)} of free memory: ${waitsForMemory.until > observedAt ? `runs that fit go before it until ${waitsForMemory.until}` : 'no other run starts before it'}`;
+
+/** What the machine itself holds back: a run that works goes on, and one alone starts. */
+const machineLine = ({
+  machine,
+  compressor,
+}: Extract<NodeQueueSnapshot, { status: 'ok' }>): string[] =>
+  machine === undefined
+    ? []
+    : [
+        `  ${machine.detail}${machine.status !== 'overloaded' ? '' : startsNobody(compressor) ? '. No run starts until that is over' : '. No run starts beside another one until that is over'}`,
+      ];
+
+/** How near a Mac is to the end of its room for compressed memory, whether anybody waits or not. */
+function compressorLine({
+  compressor,
+}: Extract<NodeQueueSnapshot, { status: 'ok' }>): string[] {
+  if (compressor === undefined) return [];
+  if (compressor.status === 'absent')
+    return ['  compressed memory: this machine has no measure of its room'];
+  if (compressor.status === 'unmeasured') return [`  ${compressor.detail}`];
+  const starts = {
+    any: '',
+    'beside-none': ', and no run starts beside another one',
+    none: ', and no run starts',
+  }[compressor.starts];
+  return [
+    `  compressed memory: ${percent(compressor.share)} of its room is taken${starts}; at 100% macOS stops`,
+  ];
+}
+
 /** The line as a person reads it: holders, then the waiters in the order they get a place, plus active waits that hold no place. */
 export function renderNodeQueue(
   queue: NodeQueueSnapshot,
@@ -212,13 +268,18 @@ export function renderNodeQueue(
   );
   return [
     `run places: ${queue.holders.filter((holder) => !isBesideOrdinary(holder, queue.observedAt)).length} of ${queue.concurrentRuns} held`,
+    ...compressorLine(queue),
+    ...(queue.batches ?? []).map(
+      (batch) => `  ${describeRunBatch(batch, (instant) => instant)}`,
+    ),
+    ...machineLine(queue),
     ...queue.holders.map(
       (holder) =>
         `  runs   ${named(holder)}${stepsOf(holder)}${tasksOf(holder)}, since ${holder.admittedAt}${holderUsually(holder, queue.observedAt)}${holderNeedsOf(holder)}${markOf(holder, queue.observedAt)}`,
     ),
     ...queue.waiters.map(
       (waiter) =>
-        `  ${String(waiter.position).padStart(2)}.    ${named(waiter)}${stepsOf(waiter)}${tasksOf(waiter)}, since ${waiter.waitingSince}${usually(waiter.usualMs)}${waiter.short ? ', short' : waiter.whyLong === null ? '' : `, long: ${waiter.whyLong}`}${waiter.expectedWaitMs === null ? '' : `, starts in about ${formatRunSeconds(waiter.expectedWaitMs)}`}, waits up to ${waiter.waitSeconds} s${waiterNeedsOf(waiter)}${waiter.earlierDevkit ? ', by the rules of an earlier DevKit' : ''}${waiter.raised ? `, ${describeRunRaise(waiter.raised)}` : ''}${deliveryOf(waiter)}`,
+        `  ${String(waiter.position).padStart(2)}.    ${named(waiter)}${stepsOf(waiter)}${tasksOf(waiter)}, since ${waiter.waitingSince}${usually(waiter.usualMs)}${lengthOf(waiter)}${waiter.expectedWaitMs === null ? '' : `, starts in about ${formatRunSeconds(waiter.expectedWaitMs)}`}, waits up to ${waiter.waitSeconds} s${waiterNeedsOf(waiter)}${waiter.earlierDevkit ? ', by the rules of an earlier DevKit' : ''}${waiter.raised ? `, ${describeRunRaise(waiter.raised)}` : ''}${deliveryOf(waiter)}${memoryOf(waiter, queue.observedAt)}`,
     ),
     ...idle.map(
       (raise) => `  raised ${targetName(raise.target)}, ${describeRunRaise(raise)}`,

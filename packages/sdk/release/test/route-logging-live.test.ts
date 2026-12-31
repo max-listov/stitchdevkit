@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { thisAccountName } from '../../src/this-account.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { NodeRouteLoggingOwnershipSchema } from '../src/contract/route-logging.ts';
 import { DeploymentRouteRoleSchema } from '../src/contract/routing.ts';
@@ -158,7 +158,7 @@ test('isolated real nginx routes ordinary/error/scanner/TLS/WebSocket evidence, 
     await writeFile(file, rendered.contents);
     await writeFile(
       nginxConfig,
-      `${uid === 0 ? `user ${os.userInfo().username};` : ''} pid ${root}/nginx.pid; error_log ${root}/nginx-error.log; include ${modulesRoot}/*.conf; events { worker_connections 128; }
+      `${uid === 0 ? `user ${thisAccountName()};` : ''} pid ${root}/nginx.pid; error_log ${root}/nginx-error.log; include ${modulesRoot}/*.conf; events { worker_connections 128; }
 http { map $http_upgrade $http_connection { default upgrade; '' close; }
 map $status $neighbor_ordinary { default 1; 444 0; } map $status $neighbor_scanner { default 0; 444 1; }
 include ${includeRoot}/*.conf;

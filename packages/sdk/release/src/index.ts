@@ -395,7 +395,6 @@ export { runInNodePlace, runNodeRunCommand } from './node/run-place-command.ts';
 export type { RunScope } from './node/run-place-scope.ts';
 export { nodeRunAdmission } from './node/run-policy.ts';
 export { admitScriptRun } from './node/script-run.ts';
-export { wireServiceFailureOf } from './node/service/wire-service-failure.ts';
 export type { ComponentGraph } from './plan/component-plan.ts';
 export { ComponentGraphSchema, planComponentRelease } from './plan/component-plan.ts';
 export type { ComponentReleasePlan } from './plan/component-plan-contract.ts';
@@ -524,7 +523,7 @@ export {
 export type { ReleaseLifecycleEventPayload } from './release/lifecycle-events-contract.ts';
 export { ReleaseLifecycleEventPayloadSchema } from './release/lifecycle-events-contract.ts';
 export type { ReleaseLifecycleTopic } from './release/lifecycle-notification.ts';
-export { ReleaseLifecycleTopicSchema } from './release/lifecycle-notification.ts';
+export { ReleaseLifecycleTopicSchema } from './release/lifecycle-topic.ts';
 export type { NodeReleaseLiveLogReadResult } from './release/live-log-contract.ts';
 export { NodeReleaseLiveLogReadResultSchema } from './release/live-log-contract.ts';
 export {
@@ -687,9 +686,8 @@ export { admitRun, describeRunAdmission, releaseRun } from './run/admission.ts';
 export {
   type RunWaiter,
   readRunWaiters,
-  runQueueFile,
 } from './run/admission-queue.ts';
-export { readRunAdmissions } from './run/admission-registry.ts';
+export { readRunAdmissions, runQueueFile } from './run/admission-registry.ts';
 export {
   describeRunEnvelope,
   envelopedRunCommand,

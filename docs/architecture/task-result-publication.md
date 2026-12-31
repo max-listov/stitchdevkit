@@ -4,7 +4,7 @@ description: Immutable implementation identity, package-specific build evidence 
 type: architecture
 status: active
 created: 2026-10-01 17:43 +07:00
-updated: 2026-11-24 22:55 +08:00
+updated: 2026-12-30 15:41 +04:00
 ---
 
 A consumer can declare that it waits for a result at handoff, when the future version
@@ -27,8 +27,8 @@ release-requirements:
     after: 1.0.0
 ```
 
-`task` must be the exact declared task edge. When an issued `workItemId` exists,
-`kind: work-item` is used; otherwise `kind: task-address` with `address` equal to
+`task` must be the exact declared task edge. When the task has an `id`,
+`kind: work-item` with that `id` is used; a UUID a task had before still counts. Otherwise `kind: task-address` with `address` equal to
 the stage-free `task`. The identity does not change when the file moves between stages.
 `implementationId` is issued once for one agreed iteration at handoff
 and is accepted by the owner of the implementation. It is kept across retry/delivery/restart.
@@ -171,3 +171,45 @@ Private task addresses and the mapping are only in the private observer journal.
 the public source or CI artifacts. The public gate receipt contains a generic artifact
 identity; the private result identity is matched with it by the local publisher.
 Several packages receive independent byte-bound proofs and registry receipts.
+
+## Answered by the release history
+
+A machine that keeps a [release history](./release-history.md) answers without a publisher journal:
+
+```bash
+devkit task published                  # every open task of the project that names a publication
+devkit task published use-the-library  # one task, a closed one too
+```
+
+It exits with 1 while something is not published or nobody knows. The history has the publications of this machine
+and of the machines it takes releases from.
+
+| Answer | When |
+|---|---|
+| `published` | the history has the version, or a version that says it carries the task |
+| `not-published` | the version is newer than all the history has, or it should have come out while the history was complete; no version says it carries the task |
+| `unknown` | the history has never heard of the package, or the version may have come out before the history was complete (`completeSince`) |
+
+A program asks the same of any `release-history/v1`, its own or that of another machine:
+
+```ts
+import {
+  impliedReleaseRequirements,
+  publicationStateOf,
+  readKnownPublications,
+  resolveReleaseRequirementsInHistory,
+} from 'stitchdevkit/quality/requirements';
+import { readReleaseHistoryPage } from 'stitchdevkit/release/read-only';
+
+const read = (question) => readReleaseHistoryPage(client, question);
+const { results } = await resolveReleaseRequirementsInHistory({ requirements: card.releaseRequirements, read });
+const states = results.map(publicationStateOf); // what `taskWaits` asks of `publicationOf`
+```
+
+- A requirement of `requires: task-result` needs the proofs of the publisher journal. The history has none, so it
+  answers `task-result-mapping-absent`.
+- `impliedReleaseRequirements({ project, declared, dependencies, known })` gives the requirements nobody wrote: a task
+  that depends on a task of another project waits for the version that carries it. `known` is what
+  `readKnownPublications(read)` answered. It leaves out projects whose publications never name their tasks,
+  dependencies closed before the first that did, those of the category `ops` or `research`, and those with a
+  requirement of their own.

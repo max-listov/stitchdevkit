@@ -2,6 +2,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { absolutePath } from '../../../../src/absolute-path.ts';
+import { LOG_FOLLOW_STREAM_LIMITS } from '../../log-follow/policy.ts';
 import { writeNodeServiceConfiguration } from '../service/config-write.ts';
 import { WireCallerSchema, wireDeclarationFile } from '../service/wire-declaration.ts';
 import {
@@ -21,7 +22,7 @@ import {
  * shipped package would be this package deciding who may read a machine it has
  * never seen. The node names the callers; the package decides what a caller may
  * do, which is every operation this service has and nothing else, because every
- * one of them is a read.
+ * one of them is a read. The node itself is a caller without being named (`observationCallers`).
  *
  * A node that declares none declares no service file at all — which is what
  * every profile written before this field says, and the right reading of it: a
@@ -76,6 +77,19 @@ export function nodeObservationDeclarationFileIn(serviceRoot: string): string {
 }
 
 /**
+ * The callers of the service: those the node names, and the node itself.
+ *
+ * A program on a node reads the history of every machine the same way, its own included, and is
+ * known on the wire by the name of its node. A list of the other readers alone refused it on the
+ * very machine it runs on. An id that is no wire name is not added: no caller can come under it.
+ */
+function observationCallers(nodeId: string, named: readonly string[]): readonly string[] {
+  return named.includes(nodeId) || !WireCallerSchema.safeParse(nodeId).success
+    ? named
+    : [...named, nodeId];
+}
+
+/**
  * The declaration a node's wire agent reads: one binding, and the callers the
  * node grants it to.
  *
@@ -98,6 +112,8 @@ export function nodeObservationDeclaration(input: {
    * so forgetting it is a type error instead of a wrong path.
    */
   socketPath: string;
+  /** The node that publishes it, which may always read itself. */
+  nodeId: string;
   callers: readonly string[];
 }) {
   return wireDeclarationFile({
@@ -111,7 +127,8 @@ export function nodeObservationDeclaration(input: {
       responseBytes: NODE_OBSERVATION_MAX_RESPONSE_BYTES,
       timeoutMs: NODE_OBSERVATION_TIMEOUT_MS,
     },
-    callers: input.callers.map((caller) => ({
+    streamLimits: LOG_FOLLOW_STREAM_LIMITS,
+    callers: observationCallers(input.nodeId, input.callers).map((caller) => ({
       caller,
       scope: { kind: 'service-read' },
     })),

@@ -31,15 +31,19 @@ test('a short run is promised what it needs, and every other run its whole budge
     known: Parameters<typeof promisedBudget>[0],
     named?: number,
   ): number => promisedBudget(known, BUDGET, named, 32 * GIB).memoryMb;
-  expect(promised({ memoryBytes: 1_280 * MIB })).toBe(1_280);
-  expect(promised({ memoryBytes: 1 })).toBe(1);
+  const took = (bytes: number) => ({
+    ...{ bytes, peakBytes: bytes, runs: 1 },
+    at: '2026-01-01T00:00:00Z',
+  });
+  expect(promised({ memory: took(1_280 * MIB) })).toBe(1_280);
+  expect(promised({ memory: took(1) })).toBe(1);
   /* None of its runs was measured: a sixteenth of the machine. */
-  expect(promised({ memoryBytes: null })).toBe(2_048);
+  expect(promised({ memory: null })).toBe(2_048);
   /* Never more than the budget its scope is held to. */
-  expect(promised({ memoryBytes: 64 * GIB })).toBe(BUDGET.memoryMb);
+  expect(promised({ memory: took(64 * GIB) })).toBe(BUDGET.memoryMb);
   expect(promised(null)).toBe(BUDGET.memoryMb);
   /* The memory it names is its budget already. */
-  expect(promised({ memoryBytes: 1 }, 4_096)).toBe(BUDGET.memoryMb);
+  expect(promised({ memory: took(1) }, 4_096)).toBe(BUDGET.memoryMb);
 });
 
 managedTest(

@@ -9,6 +9,8 @@ import { isMissing } from '../../../../src/fs-presence.ts';
 import { withKernelFileLock } from '../../system/kernel-file-lock.ts';
 import {
   canonicalObservationIndex,
+  type EncodedIndexRecords,
+  encodeObservationIndex,
   parseObservationIndex,
 } from '../release/index-codec.ts';
 import {
@@ -397,11 +399,20 @@ export async function collectAbandonedTemporaries(
   return collected;
 }
 
-export async function writeState(stateRoot: string, state: IndexState): Promise<void> {
+/** With `encoded`, only the records it does not have are validated and encoded; the bytes are the same. */
+export async function writeState(
+  stateRoot: string,
+  state: IndexState,
+  encoded?: EncodedIndexRecords,
+): Promise<void> {
   await mkdirExactMode(stateRoot, { mode: 0o750, recursive: true });
   await collectAbandonedTemporaries(stateRoot, Date.now());
   const target = indexFile(stateRoot);
-  const bytes = `${await canonicalObservationIndex(await parseObservationIndex(state))}\n`;
+  const text =
+    encoded === undefined
+      ? await canonicalObservationIndex(await parseObservationIndex(state))
+      : await encodeObservationIndex(state, encoded);
+  const bytes = `${text}\n`;
   if (Buffer.byteLength(bytes) > MAX_INDEX_BYTES)
     throw new Error('Node release observation index is oversized');
   await writeFileAtomic(target, bytes, { mode: 0o640, durability: 'directory' });

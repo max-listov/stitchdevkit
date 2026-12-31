@@ -41,4 +41,11 @@ export const zh: VocabularyWords = {
   ],
   transferStopWords: ['任务', '条件', '检查', '添加', '之后', '剩余', 'task', 'next'],
   absentModel: ['未知', '未提供', '未说明', '未报告', '不详'],
+  researchItem: { task: '任务', before: '之前', after: '之后' },
+  checkList: {
+    from: '来源',
+    how: '检查方式',
+    afterRelease: '发布之后',
+    returned: '退回',
+  },
 };

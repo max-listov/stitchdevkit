@@ -200,6 +200,7 @@ describe('document data blocks schemas and strict parser', () => {
       'offers',
       'benchmark',
       'bench',
+      'mockup',
     ]);
     expect(isKnownDocumentBlock('callout')).toBe(true);
     expect(isKnownDocumentBlock('base-callout')).toBe(false);
@@ -495,6 +496,32 @@ describe('document data blocks schemas and strict parser', () => {
     expect(readRecords('acme-claims', 'not json')).toBeNull();
   });
 
+  test('a question to the reader is refused in a document, and the block itself stays readable in an answer', () => {
+    const question = [
+      '```question',
+      '{"id": "a", "question": "Which one?", "options": []}',
+      '```',
+    ];
+    const text = (lines: readonly string[]) =>
+      ['# Plan', '', ...lines, '', 'End.'].join('\n');
+    expect(checkDocumentBlocks(text(question))).toEqual([
+      {
+        line: 3,
+        lang: 'question',
+        message: expect.stringContaining('write the options as text or a table'),
+      },
+    ]);
+    expect(checkDocumentBlocks(text([]))).toEqual([]);
+    expect(checkDocumentBlocks(text(['````markdown', ...question, '````']))).toEqual([]);
+    /* A repository that declares a block of this name draws it in its documents. */
+    const declared = { question: z.looseObject({ id: z.string() }) };
+    expect(checkDocumentBlocks(text(question), declared)).toEqual([]);
+    expect(readDocumentBlock('question', '{}')).toMatchObject({
+      ok: false,
+      kind: 'unknown',
+    });
+  });
+
   test('checkDocumentBlocks skips nested 4-backtick examples, handles tildes/CRLF, catches unclosed fences, and refuses retired base-* blocks', () => {
     const cleanDoc = [
       '# Syntax guide',
@@ -551,7 +578,9 @@ describe('document data blocks schemas and strict parser', () => {
     expect(Object.keys(schemas).sort()).toEqual(
       Object.keys(DOCUMENT_BLOCK_SCHEMAS).sort(),
     );
-    for (const schema of Object.values(schemas)) {
+    for (const [lang, schema] of Object.entries(schemas)) {
+      /* The text of a mockup is HTML. */
+      if (lang === 'mockup') continue;
       /* A block of several kinds has a schema for each of them. */
       const kinds = z.array(z.looseObject({})).parse(schema.oneOf ?? [schema]);
       for (const kind of kinds) {

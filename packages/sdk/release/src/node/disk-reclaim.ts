@@ -70,7 +70,7 @@ async function fullestOf(
   return fullest;
 }
 
-/** Remove what stopped stands left in `.next/dev` and `.next/diagnostics` for longer than `maxAgeMs`. */
+/** Remove what Next.js left in stopped stands and nobody wrote to for longer than `maxAgeMs`. */
 async function reclaimStoppedStandCaches(
   maxAgeMs: number,
   probes: DevStandNextCacheProbes,

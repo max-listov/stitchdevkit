@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { applyEdits, modify, parse } from 'jsonc-parser';
-import { writeFileAtomic } from 'stitchkit/files';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { bunCatalogEntry } from './bun-catalog.ts';
 import { MANIFEST_MAX_BYTES, relativePosix } from './consumer-manifest-discovery.ts';
@@ -10,6 +9,7 @@ import {
   readNestedObject,
 } from './consumer-update/manifest-edit.ts';
 import { assertConsumerPath } from './consumer-update/paths.ts';
+import { writeProjectFile } from './project-file.ts';
 
 /** One catalog entry a retire moves: the boundary's root manifest, where in it, and the range it holds and takes. */
 export interface CatalogMove {
@@ -108,5 +108,5 @@ export async function applyCatalogMove(move: CatalogMove): Promise<void> {
       eol: detectNewline(text),
     },
   });
-  await writeFileAtomic(move.file, applyEdits(text, edits));
+  await writeProjectFile(move.file, applyEdits(text, edits));
 }

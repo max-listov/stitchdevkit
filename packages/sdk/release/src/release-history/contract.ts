@@ -28,7 +28,11 @@ import {
   ReleaseRunIdentitySchema,
 } from '../contract/observation.ts';
 import { ReleaseNodeIdSchema } from '../node/identity.ts';
+import { NodeReleaseCommitContract } from './commit-contract.ts';
+import { ReleaseFailureNoteContract } from './failure-note-contract.ts';
+import { PackageUsesContract } from './package-uses-contract.ts';
 import { HTTPS_RELEASE_URL_PATTERN, REPOSITORY_SLUG_PATTERN } from './release-links.ts';
+import { UpcomingReleasesContract } from './upcoming-contract.ts';
 
 /** A read of the history over the node's read socket and StitchWire. */
 export const NODE_RELEASE_HISTORY_READ = 'node-release-history-read';
@@ -51,8 +55,13 @@ const NodeReleaseOutcomeContract = openEnum([
   'rejected',
   'abandoned',
   'superseded',
+  'unknown',
 ]);
-/** Where a release stands: the last word of its journal, and every one but `running` and `not-launched` ends it. */
+/**
+ * Where a release stands: the last word of its journal, and every one but `running`, `not-launched` and
+ * `unknown` ends it. `unknown` is said by a copy only: the machine that launched the release lost the one
+ * that makes it, and has not heard from it since.
+ */
 export const NodeReleaseOutcomeSchema = NodeReleaseOutcomeContract.writer;
 export type NodeReleaseOutcome = z.infer<typeof NodeReleaseOutcomeSchema>;
 
@@ -77,7 +86,10 @@ const NodeReleaseContentContract = contractObject({
 /** A task the release was made for. */
 const NodeReleaseWorkItemContract = contractObject({
   repositoryId: contractText(),
+  /** Its `id`; the name of its file for a task without one, a UUID in a release from before the numbers. */
   workItemId: contractText(),
+  /** The name of its file. A release kept by an earlier DevKit has none. */
+  file: contractOptional(contractText()),
 });
 
 /** How long the release kept its service from answering, at most; `null` when nobody measured it. */
@@ -132,6 +144,8 @@ const ReleaseActorContract = {
   reader: ActorSchema.catch({ kind: 'unknown' }),
 };
 
+const LogReference = contractNonEmptyString(128);
+
 const COMMON_FIELDS = {
   /** The number of the release: the invocation its journal, its log and its receipt carry. */
   id: contractPrimitive(ReleaseInvocationIdSchema, {
@@ -150,7 +164,7 @@ const COMMON_FIELDS = {
   version: contractNullable(contractText()),
   tag: contractNullable(contractText()),
   sha: contractGitSha(),
-  /** What served before it; `null` when the release did not say. */
+  /** What served before it, for a publication the version of the package before it; `null` when nobody knows. */
   previousSha: contractNullable(contractGitSha()),
   command: contractNullable(openEnum(['deploy', 'rollback'])),
   attemptNumber: contractNullable(contractInt({ min: 1 })),
@@ -170,10 +184,21 @@ const COMMON_FIELDS = {
   timing: contractNullable(NodeReleaseTimingContract),
   migrations: contractNullable(NodeReleaseMigrationsContract),
   recovery: contractNullable(NodeReleaseRecoveryContract),
-  /** The first line of the commit, when the keeper of the record knew it: DevKit does not write one itself. */
+  /** The first line of the commit; `null` when its repository is not on the machine of the release. */
   commitSubject: contractNullable(contractText()),
+  /**
+   * How many commits it brought since `previousSha`; `null` for one that goes back, for the first one and when the
+   * repository is not there. Absent from a record of an earlier version.
+   */
+  commitCount: contractOptional(contractNullable(contractNonNegInt())),
   /** Working directory (checkout root) the release was conducted from, when recorded. */
   cwd: contractOptional(contractNullable(contractString({ min: 1, max: 4096 }))),
+  /** When the version of a publication came out; `null` while it has not, and when its publisher does not say. */
+  publishedAt: contractOptional(contractNullable(contractUtcInstant())),
+  /** The stage a release made in parts goes on with, while it stands between two parts. Its outcome is `running`. */
+  pausedBefore: contractOptional(contractNullable(contractText())),
+  /** The reference its log is read by while it goes on (`node-release-live-log-read`); `null` once it is over. */
+  liveLog: contractOptional(contractNullable(LogReference)),
   /** Repository slug (`owner/repo`) the release belongs to, when recorded or verified from release evidence. */
   repository: contractOptional(
     contractNullable(
@@ -188,16 +213,41 @@ const COMMON_FIELDS = {
   ),
 };
 
+/**
+ * What a release left behind, each by the reference its own reading takes: `node-release-receipt-read` and
+ * `node-release-live-log-read`. `log` is the whole log, from the build made ahead to the last stage, of a release that
+ * goes on and of one that ended. `null` for what it did not leave, what its machine keeps no longer, and for a
+ * publication, whose output nobody keeps.
+ */
+const NodeReleaseLogsContract = contractObject({
+  receipt: contractNullable(LogReference),
+  log: contractNullable(LogReference),
+});
+export type NodeReleaseLogs = WriterOf<typeof NodeReleaseLogsContract>;
+
 const TEXT_FIELDS = {
   /** What the release is for, as its publisher declared it. */
   purpose: contractNullable(contractText()),
   contents: contractArray(NodeReleaseContentContract),
   workItems: contractArray(NodeReleaseWorkItemContract),
+  /** The commits it brought, the newest first and 200 at most; `commitCount` counts them all. */
+  commits: contractOptional(contractArray(NodeReleaseCommitContract)),
 };
 
 const TransferContract = contractObject({
   from: contractText(),
   at: contractUtcInstant(),
+});
+
+const ReleaseCopyContract = contractObject({
+  /** The machine it was launched from when that is this one; `null` for a copy read from its machine. */
+  launchedFrom: contractNullable(
+    contractPrimitive(ReleaseNodeIdSchema, { type: 'string', minLength: 1 }),
+  ),
+  /** When the main record last said something new here; `null` while it was not read. */
+  heardAt: contractNullable(contractUtcInstant()),
+  /** Since when the launching machine cannot hear how the release goes; `null` while it can. */
+  lostAt: contractNullable(contractUtcInstant()),
 });
 
 const PLACE_FIELDS = {
@@ -207,6 +257,8 @@ const PLACE_FIELDS = {
   ),
   /** Who handed the record over, and when; `null` when this machine recorded it itself. */
   transferred: contractNullable(TransferContract),
+  /** Present on the copy the launching machine keeps, and absent from every other record. */
+  copy: contractOptional(contractNullable(ReleaseCopyContract)),
 };
 
 /*
@@ -221,6 +273,7 @@ const STORED_PARTS = {
   stages: z.array(NodeReleaseStageContract.writer.strip()),
   contents: z.array(NodeReleaseContentContract.writer.strip()),
   workItems: z.array(NodeReleaseWorkItemContract.writer.strip()),
+  commits: z.array(NodeReleaseCommitContract.writer.strip()).optional(),
 };
 
 /** The short record of one release: everything asked of it later but its log and its evidence. */
@@ -236,17 +289,21 @@ export type NodeReleaseRecord = z.infer<typeof NodeReleaseRecordSchema>;
 export const NodeReleaseSchema = NodeReleaseRecordSchema.extend({
   node: PLACE_FIELDS.node.writer,
   transferred: TransferContract.writer.strip().nullable(),
+  copy: ReleaseCopyContract.writer.strip().nullable().optional(),
 });
 export type NodeRelease = z.infer<typeof NodeReleaseSchema>;
 
 /** One release in a list: its texts are one line, `summary`, and stand beside it when they were asked for. */
-const NodeReleaseSummaryContract = contractObject({
+export const NodeReleaseSummaryContract = contractObject({
   ...COMMON_FIELDS,
   ...PLACE_FIELDS,
   summary: contractNullable(contractString()),
   purpose: contractOptional(TEXT_FIELDS.purpose),
   contents: contractOptional(TEXT_FIELDS.contents),
   workItems: contractOptional(TEXT_FIELDS.workItems),
+  commits: TEXT_FIELDS.commits,
+  /** On the release of this machine that was asked for by `id`. */
+  logs: contractOptional(NodeReleaseLogsContract),
 });
 export type NodeReleaseSummaryWriter = WriterOf<typeof NodeReleaseSummaryContract>;
 export type NodeReleaseSummary = ReaderOf<typeof NodeReleaseSummaryContract>;
@@ -255,7 +312,7 @@ export const NodeReleaseSummarySchema: z.ZodType<NodeReleaseSummary> =
 
 const opaque = (prefix: string) => new RegExp(`^${prefix}_[A-Za-z0-9_-]{1,256}$`);
 const CURSOR_PATTERN = opaque('rhc1');
-const MARK_PATTERN = opaque('rhm1');
+export const MARK_PATTERN = opaque('rhm1');
 export const ReleaseHistoryCursorSchema = z.string().regex(CURSOR_PATTERN);
 export const ReleaseHistoryMarkSchema = z.string().regex(MARK_PATTERN);
 
@@ -284,6 +341,16 @@ const NodeReleaseHistoryPageContractDef = contractObject(
     completeSince: contractNullable(contractUtcInstant()),
     /** The start of the oldest release that answers the question. */
     oldestAt: contractNullable(contractUtcInstant()),
+    /**
+     * Why releases failed, when the question asked for `failureNotes`. On a page of the list: the notes of its
+     * releases that stand. After a mark: every note written or withdrawn since, also of a release that is not
+     * here. Absent when it was not asked, and from a machine that keeps none.
+     */
+    failureNotes: contractOptional(contractArray(ReleaseFailureNoteContract)),
+    /** The projects of the machine with changes nobody has released, when the question asked for `upcoming`. */
+    upcoming: contractOptional(UpcomingReleasesContract),
+    /** Who uses the packages the question named in `packages`, and in which version. */
+    packages: contractOptional(PackageUsesContract),
     ignoredFields: contractOptional(contractArray(contractNonEmptyString(128))),
   },
   { title: RELEASE_HISTORY_PAGE_SCHEMA_ID },
@@ -315,12 +382,33 @@ export const NodeReleaseHistoryReadInputSchema = z.strictObject({
   since: UtcInstantSchema.optional(),
   /** The releases that started before this instant. */
   until: UtcInstantSchema.optional(),
-  /** The releases handed over from another machine, by its name. */
+  /** The releases of another machine that this one keeps, by its name. */
   node: ReleaseNodeIdSchema.optional(),
-  /** Those of every machine this one keeps releases of. Without either, its own. */
+  /** Those of every machine this one keeps releases of. */
   allNodes: z.boolean().optional(),
+  /**
+   * Its own and the copies it keeps of others. Without any of the three only its own are answered: a program
+   * that does not know of copies takes every release it reads for one of the machine it asked.
+   */
+  copies: z.boolean().optional(),
   /** Whether each release carries its texts: what it was for, what went into it and its tasks. */
   texts: z.boolean().optional(),
+  /**
+   * Whether the notes on failures come with the releases. After a mark both are changes of one history, so a page
+   * may hold notes alone: it is read again until the mark it gives is the one it was asked with.
+   */
+  failureNotes: z.boolean().optional(),
+  /**
+   * Whether to say what waits for a release in the checkouts of the machine. It is no part of the history: it is
+   * read from the checkouts at each question and no mark speaks of it. With `project` and `texts` it is one project
+   * with the text of its changelog and its commits.
+   */
+  upcoming: z.boolean().optional(),
+  /**
+   * Names of packages, to say which version of each the projects of the machine ask for and have installed; with
+   * `project`, one of them. Like `upcoming` it is read from the checkouts and is no part of the history.
+   */
+  packages: z.array(z.string().min(1).max(214)).min(1).max(32).optional(),
   limit: z.int().min(1).max(MAX_RELEASE_PAGE).default(DEFAULT_RELEASE_PAGE),
   /** `nextCursor` of the page before. */
   cursor: ReleaseHistoryCursorSchema.optional(),
@@ -331,10 +419,12 @@ export type NodeReleaseHistoryReadInput = z.input<
   typeof NodeReleaseHistoryReadInputSchema
 >;
 
-/** A page of the list and a reading of the changes are two questions, and so are one machine and all. */
+/** A page of the list and a reading of the changes are two questions, and so are one machine, all of them and the copies. */
 export const isOneReleaseQuestion = (input: NodeReleaseHistoryReadInput): boolean =>
   !(input.cursor !== undefined && input.after !== undefined) &&
-  !(input.node !== undefined && input.allNodes === true);
+  [input.node !== undefined, input.allNodes === true, input.copies === true].filter(
+    Boolean,
+  ).length <= 1;
 
 /** A release another keeper hands over: its record and the machine it was made on. */
 export const TransferredReleaseSchema = z.strictObject({

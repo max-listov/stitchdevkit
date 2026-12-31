@@ -1,14 +1,14 @@
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, presenceOf } from '../../../src/fs-presence.ts';
-import type { AppTreeSnapshot } from '../app/app-tree.ts';
+import type { AppTreeSnapshot } from '../app/app-tree-snapshot.ts';
 import {
   assertRunnerEntrypointInsideProject,
   isSameOrAncestor,
 } from '../artifact/project-containment.ts';
 import type { ReleaseDeployConfig } from '../contract/deploy-config.ts';
 import type { RepositoryReleaseProject } from '../contract/project.ts';
-import { canonicalRepositoryPath } from '../system/repository-path.ts';
+import { canonicalRepositoryPath } from '../system/canonical-repository-path.ts';
 
 /**
  * The release runner a project releases with, whichever form it keeps it in: a runner file of its

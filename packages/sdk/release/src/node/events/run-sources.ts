@@ -11,6 +11,9 @@ import type { AppendNodeEventInput, NodeEventWatermarks } from './journal.ts';
  */
 export type RunEventSource = { readonly profileFile?: string } | null;
 
+/** Told of a source that could not be read: nothing will wake the indexer for it, so a pass is owed. */
+export type Missed = () => void;
+
 /** Where a reader of a run event reads the runs: the snapshot's own section. */
 const RUNS_REF: AppendNodeEventInput['ref'] = {
   operation: 'node-snapshot-read',
@@ -28,6 +31,7 @@ export async function indexRunSource(
   watermarks: NodeEventWatermarks,
   pending: AppendNodeEventInput[],
   followQueue: (root: string) => void,
+  missed: Missed,
 ): Promise<RunMarks> {
   if (source === null) return { activeRunIds: [], queuedRunIds: [] };
   try {
@@ -41,7 +45,10 @@ export async function indexRunSource(
     const arrivals = await readRecentRunArrivals(node.stateRoot).catch(() => null);
     const timestamp = now().toISOString();
     const queue = await readResolvedNodeQueue(node, timestamp, { now });
-    if (queue.status !== 'ok') return watermarks;
+    if (queue.status !== 'ok') {
+      missed();
+      return watermarks;
+    }
     const active = new Set(watermarks.activeRunIds);
     const queued = new Set(watermarks.queuedRunIds);
     const nextActive = new Set(queue.holders.map((holder) => holder.id));
@@ -117,6 +124,7 @@ export async function indexRunSource(
     };
   } catch {
     // tolerates: unreadable run admissions keep previous watermarks until queue files stabilize.
+    missed();
     return watermarks;
   }
 }
@@ -126,6 +134,7 @@ export async function indexPauseSource(
   now: () => Date,
   watermarks: NodeEventWatermarks,
   pending: AppendNodeEventInput[],
+  missed: Missed,
 ): Promise<string[]> {
   try {
     if (source === null) return [];
@@ -133,7 +142,10 @@ export async function indexPauseSource(
       ...source,
       now,
     });
-    if (pauses.status !== 'ok') return watermarks.pausedUnits;
+    if (pauses.status !== 'ok') {
+      missed();
+      return watermarks.pausedUnits;
+    }
     const activeUnits = [
       ...new Set(
         pauses.pauses
@@ -170,7 +182,8 @@ export async function indexPauseSource(
     }
     return activeUnits;
   } catch {
-    // tolerates: unreadable pause state leaves pause watermarks unchanged for next scan.
+    // tolerates: unreadable pause state leaves pause watermarks unchanged, and a pass is owed.
+    missed();
     return watermarks.pausedUnits;
   }
 }

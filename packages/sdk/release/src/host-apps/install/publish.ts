@@ -55,6 +55,7 @@ async function withdrawServiceFiles(paths: readonly string[]): Promise<null> {
 interface DeclaredServiceKind<Declared extends { nodeConfigFile: string }> {
   descriptor: { service: string };
   declaration(input: {
+    nodeId: string;
     declared: Declared;
     descriptorPath: string;
     socketPath: string;
@@ -70,8 +71,13 @@ const OBSERVATION_SERVICE: DeclaredServiceKind<
   NonNullable<HostAppsProfile['observationService']>
 > = {
   descriptor: NODE_OBSERVATION_DESCRIPTOR,
-  declaration: ({ declared, descriptorPath, socketPath }) =>
-    nodeObservationDeclaration({ descriptorPath, socketPath, callers: declared.callers }),
+  declaration: ({ nodeId, declared, descriptorPath, socketPath }) =>
+    nodeObservationDeclaration({
+      descriptorPath,
+      socketPath,
+      nodeId,
+      callers: declared.callers,
+    }),
   register: registerNodeObservationDeclaration,
 };
 
@@ -101,6 +107,7 @@ const RUNTIME_OWNER_SERVICE: DeclaredServiceKind<
 async function publishDeclaredService<Declared extends { nodeConfigFile: string }>(
   kind: DeclaredServiceKind<Declared>,
   input: {
+    nodeId: string;
     declared: Declared;
     descriptorPath: string;
     declarationPath: string;
@@ -179,6 +186,7 @@ export async function publishNodeDocuments(input: {
   const observationDeclarationPath = nodeObservationDeclarationFileIn(paths.serviceRoot);
   const observationDeclaration = profile.observationService
     ? await publishDeclaredService(OBSERVATION_SERVICE, {
+        nodeId: input.nodeId,
         declared: profile.observationService,
         descriptorPath: observationDescriptorPath,
         declarationPath: observationDeclarationPath,
@@ -191,6 +199,7 @@ export async function publishNodeDocuments(input: {
   const runtimeOwnerDeclarationPath = runtimeOwnerDeclarationFileIn(paths.serviceRoot);
   const ownerDeclaration = profile.runtimeOwnerService
     ? await publishDeclaredService(RUNTIME_OWNER_SERVICE, {
+        nodeId: input.nodeId,
         declared: profile.runtimeOwnerService,
         descriptorPath: runtimeOwnerDescriptorPath,
         declarationPath: runtimeOwnerDeclarationPath,

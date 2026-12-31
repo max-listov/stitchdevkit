@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applyEdits, type FormattingOptions, modify } from 'jsonc-parser';
-import { writeFileAtomic } from 'stitchkit/files';
 import { readTextOrNull } from '../../src/fs-presence.ts';
+import { writeProjectFile } from '../../src/project-file.ts';
 import { type BiomeProfile, biomeProfilePreset } from './biome-profile.ts';
 import { projectBiome, runProjectBiome } from './cli-check-policy.ts';
 import {
@@ -55,7 +55,7 @@ async function declareProfile(
   const policy = policyFromDeclaration(parsePassport({ text, root }));
   if (policy === null)
     throw new Error(`${PASSPORT_FILE} did not take rules.biomeProfile`);
-  if (text !== current) await writeFileAtomic(file, text);
+  if (text !== current) await writeProjectFile(file, text);
   return policy;
 }
 
@@ -144,7 +144,7 @@ export const runConnect: CliCommand = async (context) => {
     if (connected.plugins !== null)
       text = withValue(text, ['plugins'], connected.plugins);
     if (read.status === 'absent' || text !== before)
-      await writeFileAtomic(configFile, text);
+      await writeProjectFile(configFile, text);
     context.out(
       connected.added.length === 0
         ? `${BIOME_CONFIG} already names ${biomeProfilePreset(profile)} and every rule of it`

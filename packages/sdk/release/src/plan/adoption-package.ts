@@ -2,7 +2,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
-import { canonicalRepositoryPath, readGitText } from '../system/repository-path.ts';
+import { canonicalRepositoryPath } from '../system/canonical-repository-path.ts';
+import { readGitText } from '../system/repository-path.ts';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 const DependencySectionSchema = z.record(z.string(), z.string());

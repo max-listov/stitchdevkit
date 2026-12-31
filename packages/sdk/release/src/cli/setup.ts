@@ -19,7 +19,6 @@ import type { ReleaseCommandResult } from '../release/result-schema.ts';
 import { type ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
 import { readAttachedFailedRoleLogs } from './failed-role-logs.ts';
 import {
-  DEVKIT_SETUP_USAGE,
   type DevkitSetupOutput,
   DevkitSetupOutputSchema,
   type DevkitSetupStage,
@@ -38,6 +37,7 @@ import {
   type StageOutcome,
   targetsTheNodeCertifies,
 } from './setup-stages.ts';
+import { DEVKIT_SETUP_USAGE } from './setup-usage.ts';
 
 async function headShaOf(projectRoot: string): Promise<string> {
   const result = await runStageCommand({

@@ -4,7 +4,7 @@ description: Browser-safe contract for Markdown inline images, videos and sounds
 type: architecture
 status: active
 created: 2026-12-27 14:13 +04:00
-updated: 2026-12-29 05:52 +04:00
+updated: 2026-12-30 16:54 +04:00
 ---
 
 # Document inline media and document checks
@@ -62,10 +62,14 @@ devkit doc check [paths...] [--documentation-roots <a,b>] [--public-prefix <pref
 
 Checks explicit Markdown files, directories, or declared documentation roots in one pass:
 
-1. **Document data blocks:** validates built-in blocks (`callout`, `metrics`, `flow`, `timeline`, `graph`, `offers`, `benchmark`, `bench`), declared passport blocks (`rules.documentBlocks.schemas`), and refuses retired `base-*` fences ([document-data-blocks.md](./document-data-blocks.md)).
+1. **Document data blocks:** validates built-in blocks (`callout`, `metrics`, `flow`, `timeline`, `graph`, `offers`, `benchmark`, `bench`, `mockup`), declared passport blocks (`rules.documentBlocks.schemas`), and refuses retired `base-*` fences ([document-data-blocks.md](./document-data-blocks.md)).
 2. **Document media:** resolves every inline image, video and sound, and every link to a moment, via `resolveDocumentMedia`, verifies regular non-symlink files inside repository containment, checks the byte ceiling of the format, and validates leading bytes via `mediaBytesMatch`.
 3. **Local Markdown links:** verifies that every local relative Markdown link outside frontmatter, fenced code, and inline code stays inside the repository root and points to an existing path.
-4. **Live numbers:** asks StitchMux whether it knows their names ([below](#live-numbers)).
+   A link may also name a document of another repository, by the address the field `related` takes: `owner/repository:<task>.md` or `owner/repository:docs/<path>.md`. A task is named without its stage, so its next move breaks nothing. The repository is looked for among the ones `devkit projects` finds on this machine: a document it does not have is a finding, and a repository that is not here is named in a warning and in `linksNotChecked`, and is no finding.
+4. **Header:** the YAML between the `---` lines can be read. A value with a colon in it (`title: One: two`) is refused with its line and the same value in quotes; the `document headers` step of `devkit quality check` refuses it too.
+5. **Type and status:** a research, a decision and an architecture document say what they are and how they stand ([document-status.md](./document-status.md)).
+6. **Readings:** the rows of `reviews` can be read, and no task has them ([document-status.md](./document-status.md#who-has-read-it)).
+7. **Live numbers:** asks StitchMux whether it knows their names ([below](#live-numbers)).
 
 Exits `0` when clean, `1` when findings exist, and `2` on invalid arguments or missing targets. With `--json`, emits `document-check/v1`.
 

@@ -29,6 +29,7 @@ import {
   RepositoryBoundariesSchema,
   RequiredFieldSchema,
   RequiredParticipantRoleSchema,
+  RequiredSectionSchema,
   RuleSinceSchema,
   StrictSignalsProfileSchema,
   WorkspaceVersionsDeclarationSchema,
@@ -123,6 +124,8 @@ export const PassportRulesSchema = z.strictObject({
   virtualModules: z.array(VirtualModuleDeclarationSchema).optional(),
   requiredFields: z.array(RequiredFieldSchema).optional(),
   requiredParticipantRoles: z.array(RequiredParticipantRoleSchema).optional(),
+  /** The sections a live task must have, by the keys of `vocabulary`. */
+  requiredSections: z.array(RequiredSectionSchema).optional(),
   /**
    * Frontmatter fields whose value is a list of references.
    *
@@ -418,6 +421,16 @@ export const PassportSchema = PassportShape.superRefine((declaration, context) =
       message: `${required.field} ${isReplacedTaskField(required.field) ? 'is a field of closed tasks only: an open one says it in description' : 'is required of every task by the suite'}; remove the entry, or let \`devkit quality backlog --write\` remove it`,
     });
   });
+  if (
+    declaration.rules?.requiredSections !== undefined &&
+    declaration.rules.vocabulary === undefined
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['rules', 'requiredSections'],
+      message:
+        'needs rules.vocabulary, which says how the headings of these sections are written',
+    });
   if (declaration.rules?.englishText !== undefined)
     context.addIssue({
       code: 'custom',

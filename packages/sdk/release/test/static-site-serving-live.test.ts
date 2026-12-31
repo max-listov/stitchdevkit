@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { thisAccountName } from '../../src/this-account.ts';
 import type { ReleaseProbeContext } from '../src/contract/adapters.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { DeploymentRouteRoleSchema } from '../src/contract/routing.ts';
@@ -123,7 +123,7 @@ test("a real nginx serves the fragment the node writes: one address per page, th
     await writeFile(path.join(root, 'site.conf'), rendered.contents);
     await writeFile(
       nginxConfig,
-      `${process.getuid?.() === 0 ? `user ${os.userInfo().username};` : ''} pid ${root}/nginx.pid; error_log ${root}/nginx-error.log; events { worker_connections 64; }
+      `${process.getuid?.() === 0 ? `user ${thisAccountName()};` : ''} pid ${root}/nginx.pid; error_log ${root}/nginx-error.log; events { worker_connections 64; }
 http { access_log off; client_body_temp_path ${root}/body; proxy_temp_path ${root}/proxy; fastcgi_temp_path ${root}/fastcgi; uwsgi_temp_path ${root}/uwsgi; scgi_temp_path ${root}/scgi; types { text/html html; application/javascript js; text/css css; video/mp4 mp4; }
 include ${root}/site.conf;
 }`,

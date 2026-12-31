@@ -29,6 +29,7 @@ const BROWSER_SAFE_EXPORTS: readonly string[] = [
   './release-transition',
   './release/artifacts/browser',
   './release/contracts',
+  './release/ci-run',
   './product',
   './evidence',
   './document-media',
@@ -36,10 +37,16 @@ const BROWSER_SAFE_EXPORTS: readonly string[] = [
   './quality/backlog/browser',
   './quality/document-blocks',
   './quality/requirements',
+  './quality/work-file',
 ];
 
 /** Only pure, browser-compatible bare specifiers may enter a browser-safe import graph. */
-const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set(['zod', 'yaml', 'stitchkit/primitives']);
+const ALLOWED_BROWSER_BARE_SPECIFIERS = new Set([
+  'zod',
+  'yaml',
+  'stitchkit/primitives',
+  'stitchkit/fields',
+]);
 
 export interface BrowserGraphViolation {
   file: string;
@@ -481,7 +488,7 @@ describe('browser-safe exports stay browser-safe', () => {
       docId: 'example/app:docs/backlog/planned/2026-11-28-a.md',
       graphIssues: 1,
       footprintCount: 1,
-      researchFields: 19,
+      researchFields: 20,
       requirementsMatched: true,
       waitingMatched: true,
       epochProblems: 1,
@@ -489,7 +496,7 @@ describe('browser-safe exports stay browser-safe', () => {
       docBlockRetiredRefused: true,
       docBlockChecks: 0,
       docBlockRecords: 1,
-      docBlockSchemas: 9,
+      docBlockSchemas: 10,
       evidenceDir: 'docs/evidence/2026-12-27-demo',
       evidenceOk: true,
       evidenceLayout: 'compare',

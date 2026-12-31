@@ -157,6 +157,7 @@ async function installVerifiedSurfaceUpdate(context: {
             libraryRoot,
             targetVersion: availableVersion,
             platform: paths.platform,
+            profileFile: paths.profileFile,
             ...(input.signal ? { signal: input.signal } : {}),
             ...input.previousWriters,
           });

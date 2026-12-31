@@ -6,8 +6,8 @@ import { observeProcessInstance, type ProcessInstance } from 'stitchkit/process'
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { renderNodeQueue } from '../src/node/run-queue-cli.ts';
 import { admitRun } from '../src/run/admission.ts';
-import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
-import { runAdmissionsFile } from '../src/run/admission-registry.ts';
+import { enterRunQueue } from '../src/run/admission-queue.ts';
+import { runAdmissionsFile, runQueueFile } from '../src/run/admission-registry.ts';
 import { readRunCwd } from '../src/run/run-cwd.ts';
 import { readRunPlaceRecord } from '../src/run/run-place-record.ts';
 import { baseProfile, stagedProfile } from './fixtures/node-profile-file.ts';
@@ -40,6 +40,28 @@ async function node(): Promise<{ profileFile: string; stateRoot: string }> {
 }
 
 describe('the node queue is read as one answer', () => {
+  test('a holder whose lock the kernel keeps is alive, and its process is not asked', async () => {
+    const { profileFile, stateRoot } = await node();
+    const held = await admitRun({
+      stateRoot,
+      concurrentRuns: 1,
+      label: 'app-alpha-check',
+      place: { project: null, unit: 'devkit-run-0123456789ac.scope', manager: 'system' },
+      holderLease: true,
+    });
+    expect(held.status).toBe('admitted');
+    const holders = async (input = {}) => {
+      const queue = await readNodeQueue({ profileFile, ...input });
+      return queue.status === 'ok' ? queue.holders.map(({ label }) => label) : queue;
+    };
+    /* The record names another lifetime of this process: a reader that asked would call the holder gone. */
+    const file = runAdmissionsFile(stateRoot);
+    const registry = await Bun.file(file).text();
+    await writeFile(file, registry.replace(/"startId": "\d+"/, '"startId": "1"'));
+    expect(await holders()).toEqual(['app-alpha-check']);
+    expect(await holders({ probeOwner: probeWhere(() => false) })).toEqual([]);
+  });
+
   test('the holder and the waiters in the order the place goes to them', async () => {
     const { profileFile, stateRoot } = await node();
     const alive = new Set([process.pid, 8_001, 8_002]);
@@ -89,6 +111,8 @@ describe('the node queue is read as one answer', () => {
       observedAt: '2026-11-28T00:02:00.000Z',
       concurrentRuns: 1,
       shortPlaces: 1,
+      batches: [],
+      compressor: expect.any(Object),
       holders: [
         {
           id: held.admissionId,
@@ -112,6 +136,7 @@ describe('the node queue is read as one answer', () => {
       ],
       waiters: [
         {
+          id: null,
           waitId: expect.any(String),
           position: 1,
           label: 'app-alpha-gate',
@@ -135,6 +160,7 @@ describe('the node queue is read as one answer', () => {
           earlierDevkit: false,
         },
         {
+          id: null,
           waitId: expect.any(String),
           position: 2,
           label: 'devkit-gates',

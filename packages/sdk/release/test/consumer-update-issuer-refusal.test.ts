@@ -1,16 +1,26 @@
 import { expect, test } from 'bun:test';
+import { cp, mkdir, symlink } from 'node:fs/promises';
+import path from 'node:path';
+import { classifyWireFailure, WireServiceError } from '@stitchwire/client';
+import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { installedDependency } from '../../src/installed-dependency.ts';
+import { loadOnDemand } from '../../src/load-on-demand.ts';
 import { issuerRefusalDetail } from '../src/consumer-update/issuer-refusal.ts';
 
-const denied = (refusal: 'policy' | 'request' | 'none', code = 'denied') => ({
-  outcome: {
+const denied = (
+  refusal: WireServiceError['refusal'],
+  code: WireServiceError['outcome']['code'] = 'denied',
+  Failure = WireServiceError,
+) =>
+  new Failure({
     status: 'failure',
     code,
     delivery: 'not-dispatched',
     refusal,
     retryAfterMs: null,
     transportCause: null,
-  },
-});
+  });
+const tempRoot = temporaryRoots();
 const sees = { selfNode: 'dev', visibleNodes: ['edge', 'dev', 'prod'] };
 
 test('a policy refusal for a name the machine does not see names the Wire nodes it does see', () => {
@@ -33,6 +43,40 @@ test('only a policy denial is explained: a request refusal, another code or anot
   expect(issuerRefusalDetail(denied('request'), unknown)).toBeNull();
   expect(issuerRefusalDetail(denied('policy', 'offline'), unknown)).toBeNull();
   expect(issuerRefusalDetail(new Error('Wire service denied'), unknown)).toBeNull();
+});
+
+test('an error of another installed copy of the client is read as one of our own', async () => {
+  const root = await tempRoot('devkit-second-wire-client-');
+  const modules = path.join(root, 'node_modules');
+  await mkdir(path.join(modules, '@stitchwire'), { recursive: true });
+  for (const name of ['@stitchwire/client', 'stitchkit', 'zod']) {
+    const installed = await installedDependency(name, import.meta.dir);
+    if (installed === undefined) throw new Error(`${name} is not installed`);
+    if (name === '@stitchwire/client')
+      await cp(installed.root, path.join(modules, name), {
+        recursive: true,
+        dereference: true,
+      });
+    else await symlink(installed.root, path.join(modules, name));
+  }
+  const second: { WireServiceError: typeof WireServiceError } = await loadOnDemand(
+    // load-on-demand: the second copy is made by this test.
+    () => import(path.join(modules, '@stitchwire/client/dist/index.js')),
+  );
+  const refused = denied('policy', 'denied', second.WireServiceError);
+  /* The control: it is another class, and asking for ours would miss it. */
+  expect(refused).not.toBeInstanceOf(WireServiceError);
+  expect(issuerRefusalDetail(refused, { issuer: 'node-issuer-a', ...sees })).toContain(
+    'consumer-update-issuer-unknown',
+  );
+  expect(classifyWireFailure(refused)).toMatchObject({
+    code: 'denied',
+    delivery: 'not-dispatched',
+    retry: 'do-not-retry',
+  });
+  expect(
+    classifyWireFailure(denied('none', 'offline', second.WireServiceError)),
+  ).toMatchObject({ delivery: 'not-dispatched', retry: 'safe' });
 });
 
 const unsupported = denied('none', 'unsupported');

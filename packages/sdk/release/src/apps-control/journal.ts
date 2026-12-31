@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { z } from 'zod';
 import type { Actor } from '../../../src/actor.ts';
+import { thisAccountName } from '../../../src/this-account.ts';
 import { resolveActorAsync } from '../actor/resolve.ts';
+import { codedMessage } from '../cli/coded-message.ts';
 import { DevStandRunnerRefusal } from '../dev-stand/contract.ts';
 import {
   type SequencedJournal,
@@ -135,7 +137,7 @@ function present(value: string | undefined, max: number): string | null {
 
 function accountName(): string | null {
   try {
-    return present(os.userInfo().username, 128);
+    return present(thisAccountName(), 128);
   } catch {
     // tolerates: an account the password database does not name is recorded by its uid alone.
     return null;
@@ -176,15 +178,15 @@ function refusalCode(error: unknown): string | null {
 }
 
 /**
- * The words a refusal or failure is recorded and answered with: its code beside its message. A
- * `DevStandRunnerRefusal` already says its code in its message, so it is not said twice.
+ * The words a refusal or failure is recorded and answered with: its code beside its message, once. A
+ * `DevStandRunnerRefusal` says its code in its message, wherever it stands there.
  */
 export function refusalDetail(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = refusalCode(error);
   return code === null || error instanceof DevStandRunnerRefusal
     ? message
-    : `${code}: ${message}`;
+    : codedMessage({ code, message });
 }
 
 export interface AppsControlRequest {

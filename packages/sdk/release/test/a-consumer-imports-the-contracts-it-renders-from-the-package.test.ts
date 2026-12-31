@@ -30,7 +30,6 @@ import {
   sameProcessStartTime,
   sealReleaseIntentDeclaration,
   sealReleaseWorkItemTransition,
-  wireServiceFailureOf,
 } from 'stitchdevkit/release';
 import {
   NodeJobCatalogSchema,
@@ -71,7 +70,6 @@ const FUNCTIONS = {
   sealReleaseWorkItemTransition,
   createRuntimeExternalCloseOwner,
   readRunAdmissions,
-  wireServiceFailureOf,
 };
 
 test('every schema a consumer renders is a schema that parses', () => {

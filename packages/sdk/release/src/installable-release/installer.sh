@@ -134,7 +134,8 @@ obtain() { # name of a release file, --progress-bar
   account release download "$tag" --repo "$repository" --pattern "$file" --clobber --output "$work/$file" || no_access "$file"
 }
 
-# Sets `status` to the code of the answer, 000 without one.
+# Sets `status` to the code of the answer, 000 without one. The answer is judged by it as well: the curl 8.14.1 of
+# macOS 27.3 with --retry ends with 0 after a refusal, and leaves no file.
 ask_web() { # address, where the answer goes, --progress-bar
   address=$1
   answer=$2
@@ -142,7 +143,8 @@ ask_web() { # address, where the answer goes, --progress-bar
   : >"$work/trouble"
   # A refusal may still be answered with the account, so what curl says of it waits in a file.
   [ $# -gt 0 ] || set -- --silent --show-error --stderr "$work/trouble"
-  status=$(curl --fail --location --proto "$protocols" --retry 3 --connect-timeout 20 --write-out '%{http_code}' "$@" --output "$answer" "$address")
+  status=$(curl --fail --location --proto "$protocols" --retry 3 --connect-timeout 20 --write-out '%{http_code}' "$@" --output "$answer" "$address") || return
+  case "$status" in 2??) ;; *) return 22 ;; esac
 }
 
 # GitHub hides a private repository from whoever does not say who they are. `gh` knows that, once the person

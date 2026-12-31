@@ -1,7 +1,11 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { sleepAbortable } from '../../src/abortable-sleep.ts';
 import { type BacklogStage, parseBacklogReference } from './backlog-reference.ts';
 import { documentPassportAt } from './document-passport.ts';
+import { declaredVocabulary } from './document-vocabulary.ts';
 import { describeProject } from './project/describe.ts';
+import { readTaskCard } from './task-card.ts';
 import { createTaskCardReader } from './task-card-reader.ts';
 import type { TaskCard } from './task-card-schema.ts';
 
@@ -47,14 +51,46 @@ export async function projectTasks(
   return found;
 }
 
+/**
+ * A task that was just written, by its path. It is not looked for among the tasks of the project: a draft for
+ * another project lies outside every stage, and `--backlog` may name a backlog of another checkout.
+ */
+export async function writtenTask(absolute: string): Promise<FoundTask> {
+  const governing = await documentPassportAt(absolute);
+  if (governing === null)
+    throw new Error(`task-passport-required: no .passport.json above ${absolute}`);
+  const root = governing.directory;
+  const card = readTaskCard({
+    file: path.relative(root, absolute),
+    text: await readFile(absolute, 'utf8'),
+    vocabulary: declaredVocabulary(governing.passport.rules?.vocabulary),
+  });
+  return { card: { ...card, stage: card.stage ?? 'inbox' }, absolute, root };
+}
+
 /** Whether a card is one somebody can still work on. */
 export function isOpenTask({ card }: FoundTask): boolean {
   return card.stage !== null && !CLOSED.has(card.stage);
 }
 
+/** A move writes the file in its new folder and then removes it from the old one, which takes milliseconds. */
+const MOVE_ENDS_WITHIN_MS = 1_000;
+const LOOK_AGAIN_MS = 25;
+
+/** One name in two folders of one backlog: a task that moves now, or a copy somebody left. */
+function mayBeMoving([first, ...others]: readonly FoundTask[]): boolean {
+  return (
+    first !== undefined &&
+    others.length > 0 &&
+    others.every(({ card, root }) => card.name === first.card.name && root === first.root)
+  );
+}
+
 /**
  * The one task a command names: by its path, its file name with or without `.md`, the reference another
  * document has to it (`owner/repo:<name>.md`), or a part of the name that only one task has, an open one before a closed one.
+ * A task another session moves at this moment is looked for again: it stands in two folders then, or was in neither
+ * when each was read.
  */
 export async function findTask(
   cwd: string,
@@ -67,24 +103,37 @@ export async function findTask(
     reference.ok && reference.reference.kind === 'foreign-task'
       ? reference.reference.name
       : `${path.basename(asked, '.md')}.md`;
-  /* A backlog keeps thousands of closed tasks: only those that may be the one are opened. */
-  const tasks = await projectTasks(
-    cwd,
-    undefined,
-    (file) => file === name || file.includes(asked),
-    reader,
-  );
-  const whole = tasks.filter(
-    (task) => task.absolute === absolute || task.card.name === name,
-  );
-  const part = tasks.filter(({ card }) => card.name.includes(asked));
-  const matches =
-    [
-      whole.filter((task) => task.absolute === absolute),
-      whole,
-      part.filter(isOpenTask),
-      part,
-    ].find((candidates) => candidates.length > 0) ?? [];
+  const tasksNamed = async (): Promise<readonly FoundTask[]> => {
+    /* A backlog keeps thousands of closed tasks: only those that may be the one are opened. */
+    const tasks = await projectTasks(
+      cwd,
+      undefined,
+      (file) => file === name || file.includes(asked),
+      reader,
+    );
+    const whole = tasks.filter(
+      (task) => task.absolute === absolute || task.card.name === name,
+    );
+    const part = tasks.filter(({ card }) => card.name.includes(asked));
+    return (
+      [
+        whole.filter((task) => task.absolute === absolute),
+        whole,
+        part.filter(isOpenTask),
+        part,
+      ].find((candidates) => candidates.length > 0) ?? []
+    );
+  };
+  const deadline = performance.now() + MOVE_ENDS_WITHIN_MS;
+  let matches = await tasksNamed();
+  if (matches.length === 0) {
+    await sleepAbortable(LOOK_AGAIN_MS);
+    matches = await tasksNamed();
+  }
+  while (mayBeMoving(matches) && performance.now() < deadline) {
+    await sleepAbortable(LOOK_AGAIN_MS);
+    matches = await tasksNamed();
+  }
   const [only] = matches;
   if (only !== undefined && matches.length === 1) return only;
   throw new Error(

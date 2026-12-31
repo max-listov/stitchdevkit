@@ -1,7 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import {
   childProcessIds,
-  processTreeResidentBytes,
+  processTreeMemoryBytes,
 } from '../release/src/system/process-tree-memory.ts';
 
 /*
@@ -38,7 +38,7 @@ export async function sampleCompilerWeight(
           (pid) => !before.has(pid),
         );
         if (started.length === 0) return;
-        for (const bytes of (await processTreeResidentBytes(new Set(started))).values())
+        for (const bytes of (await processTreeMemoryBytes(new Set(started))).values())
           peakBytes = Math.max(peakBytes, bytes);
       })
       // tolerates: a sample /proc refused is a sample missed; the compilation is not the measurement's.

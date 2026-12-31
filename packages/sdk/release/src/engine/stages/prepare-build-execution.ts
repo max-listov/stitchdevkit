@@ -1,7 +1,5 @@
-import {
-  boundedBuildCommand,
-  DEFAULT_HERMETIC_BUILD_BOUNDS,
-} from '../../build/build-bounds.ts';
+import { boundedBuildCommand } from '../../build/build-bounds.ts';
+import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../../build/build-bounds-contract.ts';
 import {
   assertDeclaredBuildData,
   type BuildDataSnapshot,

@@ -109,6 +109,7 @@ describe('a dev stand declaration', () => {
       'release/src/dev-stand/render.ts',
       'release/src/dev-stand/role-dependencies.ts',
       'release/src/dev-stand/scheduled-role.ts',
+      'release/src/dev-stand/shell-executable.ts',
       'release/src/node/dev-stands/errors.ts',
       'release/src/node/dev-stands/recoverable-path-validation.ts',
       'release/src/process/process-stop-order.ts',

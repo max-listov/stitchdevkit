@@ -21,6 +21,11 @@ export interface NodeRunWait {
  */
 export const DEFAULT_NODE_RUN_WAIT_SECONDS = 7_200;
 
+/**
+ * A place given back and a run that leaves the line end the pause at once (`untilPlacesChange`). The clock is for
+ * what nobody announces: the memory, the disk and the load of the machine, a lock of another program, a run that
+ * was killed with its place. Of a line only the runs that may be next ask, and the others sleep.
+ */
 const WAIT_POLL_MS = 5_000;
 const WAIT_REPEAT_MS = 60_000;
 /** The entry in the line says a longer wait in steps of this, not at every ask. */
@@ -35,6 +40,8 @@ const BUSY_ADMISSION_REASONS: ReadonlySet<string> = new Set([
   'run-admission-full',
   'run-admission-queued',
   'run-admission-resource-busy',
+  'run-admission-machine-busy',
+  'run-admission-start-gap',
   'run-admission-lock-busy',
   'run-out-of-turn-busy',
   'run-workload-headroom-insufficient',
@@ -75,11 +82,25 @@ const combineFailure = (first: unknown, second: unknown, detail: string) =>
   );
 
 /** The run's entry in the line; `extend` writes how long it waits now, for whoever reads the line. */
-interface LineEntry {
+export interface LineEntry {
   waitId: string;
   leave: () => Promise<unknown>;
   extend?: (waitSeconds: number) => Promise<void>;
+  /** The pause before the next ask, when the line can end it early. */
+  pause?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
+
+/** How far the wait of a run is. */
+export interface LineWait {
+  /** The time it has stood in the line, and by how much its caller's limit grew (`behindRaised`). */
+  readonly waitedMs: number;
+  readonly extensionMs: number;
+  /** After how long it last said that it waits. */
+  readonly saidMs: number;
+}
+
+/** It asks so often from its place in the line before it sleeps: one that was woken stays awake for a moment. */
+const ASKS_BEFORE_REST = 2;
 
 /** Whether the longer wait was written; a lock held by others leaves it for the next ask. */
 async function sayExtension(entry: LineEntry, waitSeconds: number): Promise<boolean> {
@@ -117,14 +138,21 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
   refuse: (last: BusyAttempt<Detail>, waited: string | null) => Outcome;
   /** Give back what an ask granted, when leaving the line fails after it. */
   giveBack: (outcome: Outcome) => Promise<void>;
+  /** The wait of a run that slept and goes on with it (`command-rest.ts`). */
+  resumed?: LineWait & { readonly entry: LineEntry };
+  /** Sleep instead of asking again; returns when the run stays awake. */
+  rest?: (
+    entry: LineEntry,
+    wait: LineWait & { readonly seconds: number },
+  ) => Promise<void>;
 }): Promise<Outcome> {
   const wait = input.wait ?? {};
   const seconds = wait.seconds ?? DEFAULT_NODE_RUN_WAIT_SECONDS;
   const report = wait.report ?? input.report;
   const now = wait.now ?? (() => performance.now());
-  const pause = wait.pause ?? sleepAbortable;
-  const began = now();
-  let extensionMs = 0;
+  const { resumed } = input;
+  const began = now() - (resumed?.waitedMs ?? 0);
+  let extensionMs = resumed?.extensionMs ?? 0;
   let writtenExtensionMs = 0;
   /** When the run was last told that it stands behind raised ones; the time since is added. */
   let behindRaisedAt: number | null = null;
@@ -137,9 +165,11 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
     extensionMs === 0 && behindRaisedAt === null
       ? ''
       : ` (${seconds} s of its own; the time behind raised runs is added)`;
-  let said: { waitsFor: string; at: number } | null = null;
+  let said: { waitsFor: string | null; at: number } | null =
+    resumed === undefined ? null : { waitsFor: null, at: began + resumed.saidMs };
+  let asksInLine = 0;
   /* In line from the first refusal the run outlasts, so a reader dates the wait by when it began. */
-  let waiter: LineEntry | null = null;
+  let waiter: LineEntry | null = resumed?.entry ?? null;
   let answered: { value: Outcome } | null = null;
   let bodyError: { value: unknown } | null = null;
   const remainingLockWaitMs = (): number | undefined =>
@@ -155,6 +185,7 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
     for (;;) {
       input.signal?.throwIfAborted();
       const attempt = await input.ask(waiter?.waitId, remainingLockWaitMs());
+      if (waiter !== null) asksInLine += 1;
       if (!isBusy(attempt)) {
         answered = { value: attempt };
         return attempt;
@@ -175,7 +206,7 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
       const reportWaiting = () => {
         if (
           said === null ||
-          said.waitsFor !== waitsFor ||
+          (said.waitsFor ?? waitsFor) !== waitsFor ||
           at - said.at >= WAIT_REPEAT_MS
         ) {
           report(
@@ -183,6 +214,15 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
           );
           said = { waitsFor, at };
         }
+      };
+      const goToRest = async () => {
+        if (waiter === null || asksInLine < ASKS_BEFORE_REST) return;
+        await input.rest?.(waiter, {
+          seconds,
+          extensionMs,
+          waitedMs: now() - began,
+          saidMs: (said?.at ?? now()) - began,
+        });
       };
       /*
        * When the admission lock itself stayed busy for a whole write window, tell the caller before
@@ -215,6 +255,8 @@ export async function standInNodeLine<Outcome, Detail extends object = object>(i
         if (written) writtenExtensionMs = extensionMs;
       }
       reportWaiting();
+      await goToRest();
+      const pause = wait.pause ?? waiter?.pause ?? sleepAbortable;
       await pause(Math.min(WAIT_POLL_MS, Math.max(0, deadline() - at)), input.signal);
     }
   } catch (error) {

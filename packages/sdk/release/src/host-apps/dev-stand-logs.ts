@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
+import { journalLogSource } from '../log-follow/source.ts';
 import type { HostAppIdentity } from './contract.ts';
 import { type HostAppsLogSlice, HostAppsLogSliceSchema } from './contract-events.ts';
 import {
@@ -203,6 +204,11 @@ export function createDevStandLogDecorator(config: {
       });
     }
 
+    options.onSource?.(
+      chosen.item.source.kind === 'file'
+        ? { files: [chosen.item.source.logPath], commands: [] }
+        : journalLogSource({ unit: chosen.item.source.unit }),
+    );
     const sourceSha256 = canonicalDigest(chosen.item.source);
     let backend: HostAppsLogCursorState['backend'] | undefined;
     if (cursor) {

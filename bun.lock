@@ -10,7 +10,7 @@
       "devDependencies": {
         "@biomejs/biome": "2.6.12",
         "@sparticuz/chromium": "^158.0.1",
-        "@stitchwire/client": "0.40.0",
+        "@stitchwire/client": "0.42.0",
         "@types/bun": "1.5.0",
         "jsonc-parser": "3.3.1",
         "next": "16.5.3",
@@ -18,24 +18,24 @@
         "react": "19.3.1",
         "react-dom": "19.3.1",
         "stitchdevkit": "workspace:*",
-        "stitchkit": "0.154.0",
+        "stitchkit": "0.155.0",
         "typescript": "7.1.2",
       },
     },
     "packages/sdk": {
       "name": "stitchdevkit",
-      "version": "0.337.0",
+      "version": "0.338.0",
       "bin": {
         "devkit": "./release/src/devkit-cli.ts",
       },
       "dependencies": {
         "@modelcontextprotocol/client": "2.6.0",
-        "@stitchwire/client": "0.40.0",
+        "@stitchwire/client": "0.42.0",
         "jsonc-parser": "3.3.1",
         "ky": "2.3.0",
         "music-metadata": "13.10.0",
         "oxc-parser": "0.164.0",
-        "stitchkit": "0.154.0",
+        "stitchkit": "0.155.0",
         "yaml": "2.9.1",
       },
       "devDependencies": {
@@ -245,7 +245,7 @@
 
     "@sparticuz/chromium": ["@sparticuz/chromium@158.0.1", "", { "dependencies": { "modern-tar": "^0.8.7" } }, "sha512-Dke+49EVhHZTFiaNV65V7+U0WCQMvQp1cDSs14zy5lSPu5hQgkv0Z13L9JOCfTKMGImHEhN9R/BlOugLE+G5Vw=="],
 
-    "@stitchwire/client": ["@stitchwire/client@0.40.0", "", { "peerDependencies": { "stitchkit": ">=0.153.0 <1", "zod": "^4.6.5" } }, "sha512-VIK+qxDDfg95HhqKY77f+87SXG9yfeVAz2zVALK97kEenJEhYZttVPvelAaQjk/e6yoCnz+HrEmfYX/+0bHphA=="],
+    "@stitchwire/client": ["@stitchwire/client@0.42.0", "", { "peerDependencies": { "stitchkit": ">=0.155.0 <1", "zod": "^4.6.5" } }, "sha512-YYWtDN7m6ceCZxQuZUWTynYzZcEmf4VmR/ycyXRivIbs2Bcfof749J+ffoeaeHifedxbYgTwI6uzCVh95+Up6g=="],
 
     "@swc/helpers": ["@swc/helpers@0.5.24", "", {}, "sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg=="],
 
@@ -383,7 +383,7 @@
 
     "stitchdevkit": ["stitchdevkit@workspace:packages/sdk"],
 
-    "stitchkit": ["stitchkit@0.154.0", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-yA7Ax3XOJzK5OLtgZrVP+rII8kisO4FxiGX0SIySVY09nJnzpJD3ZHi79+UzqZhTrUHqkL4vsoa5Si1TpSVcBA=="],
+    "stitchkit": ["stitchkit@0.155.0", "", { "dependencies": { "ky": "^2.3.0" }, "peerDependencies": { "@anthropic-ai/claude-agent-sdk": "^0.3.332", "@modelcontextprotocol/ext-apps": "^1.7.2 || ^2.0.0", "@modelcontextprotocol/server": "^2.0.0", "@opentelemetry/api": "^1.9.0", "@socket.io/bun-engine": "^0.1.2", "@socket.io/component-emitter": "^3.1.2", "@tanstack/react-query": "^5.103.0", "@types/bun": "^1.4.2", "ai": "^7.0.107", "google-auth-library": "^11.1.0", "grammy": "^1.46.0", "jose": "^6.1.0", "maxmind": "^5.0.7", "react": ">=18", "react-query-kit": "^3.3.3", "socket.io": "^4.8.3", "socket.io-client": "^4.8.3", "srvx": "^0.12.5 || ^1.0.5", "web-vitals": "^6.2.3", "zod": "^4.6.5" }, "optionalPeers": ["@anthropic-ai/claude-agent-sdk", "@modelcontextprotocol/ext-apps", "@modelcontextprotocol/server", "@opentelemetry/api", "@socket.io/bun-engine", "@socket.io/component-emitter", "@tanstack/react-query", "@types/bun", "ai", "google-auth-library", "grammy", "jose", "maxmind", "react", "react-query-kit", "socket.io", "socket.io-client", "srvx", "web-vitals"], "bin": { "stitchkit": "dist/entrypoints/bin/upgrade-cli.js" } }, "sha512-DruIQuoeqn/8TVzaMccxcjphWTD1HEZaivKjXQhADLHQcbpvOwU/Jk5s3xFASkpbu+ppskIP+fkJgwzYaAnjqA=="],
 
     "stitchkit-tui": ["stitchkit-tui@0.6.5", "", { "dependencies": { "zod": "^4.6.7" }, "peerDependencies": { "@opentui/core": "^0.8.2 || ^0.9.2", "@opentui/react": "^0.8.2 || ^0.9.2", "react": "^19.3.1", "stitchkit": "^0.154.0" }, "optionalPeers": ["stitchkit"], "bin": { "stitchkit-agent": "dist/cli.js", "stitchkit-tui-gallery": "dist/gallery/main.js" } }, "sha512-OogE8cunUU7S0c9IDotwvWatpoxoNvdFeKjpEMTV/rcHlviwKZa35WhGp26K0qaAyJCNoObMoivOxNXNYiNUFQ=="],
 

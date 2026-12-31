@@ -48,6 +48,8 @@ async function github(options: {
   /** A file GitHub lists and does not give for now. */
   readonly stuck?: string;
   readonly gh: 'signed in' | 'signed out' | 'absent';
+  /** The curl 8.14.1 of macOS 27.3: with `--retry` it ends with 0 after an answer that `--fail` refuses. */
+  readonly curlForgets?: boolean;
   /** Where `gh` is: on the PATH, or where Homebrew or the person puts it and a service does not look. */
   readonly ghIn?: 'path' | 'brew' | 'home';
 }) {
@@ -126,7 +128,10 @@ for word in "$@"; do
   esac
   set -- "$@" "$word"
 done
-exec '${Bun.which('curl', { PATH: SYSTEM_PATH })}' "$@"
+'${Bun.which('curl', { PATH: SYSTEM_PATH })}' "$@"
+code=$?
+[ $code -ne 22 ] || exit ${options.curlForgets ? 0 : 22}
+exit $code
 `,
     { mode: 0o755 },
   );
@@ -234,6 +239,34 @@ test('without an account the refusal says both reasons and the command', async (
     });
     expect(await Bun.file(world.command).exists()).toBe(false);
   }
+});
+
+test('a curl that forgets its exit code after a refusal changes nothing', async () => {
+  await using outside = await github({
+    releases: { 'v1.0.0': '1.0.0' },
+    isPrivate: true,
+    gh: 'absent',
+    curlForgets: true,
+  });
+  expect(await outside.piped()).toMatchObject({ exitCode: 3, reason: NO_ACCESS });
+  await using inside = await github({
+    releases: { 'v1.0.0': '1.0.0' },
+    isPrivate: true,
+    gh: 'signed in',
+    curlForgets: true,
+  });
+  expect(await inside.piped()).toMatchObject({ exitCode: 0 });
+  expect(await inside.read('service')).toBe('1.0.0');
+  /* The newest tag has no release yet, so the one before it is taken. */
+  await using among = await github({
+    declaration: shared,
+    releases: { 'demo-v1.10.0': '1.10.0' },
+    tags: ['demo-v1.10.0', 'demo-v1.11.0'],
+    gh: 'absent',
+    curlForgets: true,
+  });
+  expect(await among.piped()).toMatchObject({ exitCode: 0 });
+  expect(await among.read('service')).toBe('1.10.0');
 });
 
 test('gh is asked after a refusal and after nothing else', async () => {

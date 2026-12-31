@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { CodedError } from '../../src/coded-error.ts';
 import { readDirentsOrEmpty, statOrNull } from '../../src/fs-presence.ts';
+import { errnoCodeOf } from '../../src/os-errno.ts';
 import { ownerFilePath } from './document-stamp-zone.ts';
 import { readPassportForCatalog } from './passport.ts';
 import { declaredRepositoryPolicy } from './passport-policy.ts';
@@ -47,9 +48,14 @@ async function resolveSafeWithinWorkspace(
   return candidate;
 }
 
+/** Whether the account may not look: the folder belongs to somebody else, which says nothing of this repository. */
+const isClosed = (error: unknown): boolean =>
+  ['EACCES', 'EPERM'].includes(errnoCodeOf(error) ?? '');
+
 async function findPairedPrivateNamesSource(input: {
   root: string;
   passport: Passport;
+  onClosedNeighbour?: () => void;
 }): Promise<PrivateNamesSource | null> {
   if (declaredRepositoryPolicy(input.passport) === 'own-private') return null;
   const realRoot = await realpath(path.resolve(input.root));
@@ -70,14 +76,21 @@ async function findPairedPrivateNamesSource(input: {
       continue;
     }
     if (realCandidate === realRoot) continue;
-    const passportStat = await statOrNull(path.join(realCandidate, PASSPORT_FILE));
+    const passportStat = await statOrNull(path.join(realCandidate, PASSPORT_FILE)).catch(
+      (error: unknown) => {
+        if (!isClosed(error)) throw error;
+        input.onClosedNeighbour?.();
+        return null;
+      },
+    );
     if (passportStat === null || !passportStat.isFile()) continue;
 
     let neighbor: Passport | null;
     try {
       neighbor = await readPassportForCatalog(realCandidate);
-    } catch {
+    } catch (error) {
       // tolerates: unrelated sibling directory may carry a passport for another DevKit version.
+      if (isClosed(error)) input.onClosedNeighbour?.();
       continue;
     }
     if (
@@ -120,6 +133,8 @@ export async function discoverPrivateNamesSources(input: {
   passport: Passport | null;
   explicitSource?: PrivateNamesSource;
   environment?: Readonly<Record<string, string | undefined>> | null;
+  /** A folder beside the repository that this account may not read, so whether it is the paired one is unknown. */
+  onClosedNeighbour?: () => void;
 }): Promise<PrivateNamesSource[]> {
   if (input.explicitSource !== undefined) return [input.explicitSource];
   if (
@@ -156,6 +171,9 @@ export async function discoverPrivateNamesSources(input: {
     const paired = await findPairedPrivateNamesSource({
       root: input.root,
       passport: input.passport,
+      ...(input.onClosedNeighbour === undefined
+        ? {}
+        : { onClosedNeighbour: input.onClosedNeighbour }),
     });
     if (paired !== null) {
       await addUnique(paired);

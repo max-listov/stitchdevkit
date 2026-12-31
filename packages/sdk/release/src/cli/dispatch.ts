@@ -5,7 +5,11 @@ import { CodedError } from '../../../src/coded-error.ts';
 import { currentProcessEnvironment } from '../../../src/command.ts';
 import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
-import type { StepOutputObserver } from '../../../src/step-output.ts';
+import type {
+  StepOutputObserver,
+  StepRefusalObserver,
+} from '../../../src/step-output.ts';
+import type { CommandRest } from '../node/command-rest.ts';
 import type { runNodePlaceCli } from '../node/run-place-cli.ts';
 import type { NodeUpdateInput } from '../node/update/update-lifecycle.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
@@ -16,6 +20,7 @@ import {
   tryDelegateCompiledToProjectDevkit,
   tryDelegatePackageBinToMachineDevkit,
 } from './compiled-delegation.ts';
+import type { BegunStep } from './step-continued.ts';
 
 interface DelegatedDispatchInput {
   readonly args: readonly string[];
@@ -26,6 +31,8 @@ interface DelegatedDispatchInput {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly allowMachineDelegation?: boolean;
   readonly runPlace?: typeof runNodePlaceCli;
+  /** This process was started for the command and for nothing else, so it may be another program meanwhile. */
+  readonly ownsProcess?: boolean;
   readonly location?: Pick<NodeUpdateInput, 'platform' | 'targetRoot' | 'homeDirectory'>;
 }
 
@@ -196,8 +203,13 @@ async function dispatchRepositoryToolSubcommand(input: {
   readonly cwd: string;
   readonly dispatch: DelegatedDispatchInput;
   readonly onStepOutput?: StepOutputObserver;
+  readonly onStepRefusal?: StepRefusalObserver;
 }): Promise<number | null> {
-  const { command, rest, cwd, dispatch, onStepOutput } = input;
+  const { command, rest, cwd, dispatch, onStepOutput, onStepRefusal } = input;
+  const toStep = {
+    ...(onStepOutput ? { onStepOutput } : {}),
+    ...(onStepRefusal ? { onStepRefusal } : {}),
+  };
   refuseWithoutProjectInstall(command, rest, cwd);
   if (command === 'doctor') {
     const { runDoctorCli } = await loadOnDemand(
@@ -282,8 +294,21 @@ async function dispatchRepositoryToolSubcommand(input: {
     );
     return await runDocCli(rest, {
       cwd,
+      ...toStep,
       stdout: writeLine(dispatch.stdout),
       stderr: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'evidence') {
+    const { runEvidenceCli } = await loadOnDemand(
+      () => import('../../../quality/src/evidence-cli.ts'),
+    );
+    return await runEvidenceCli(rest, {
+      cwd,
+      environment: dispatch.env ?? currentProcessEnvironment(),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
     });
   }
 
@@ -293,6 +318,7 @@ async function dispatchRepositoryToolSubcommand(input: {
     );
     return await runTaskCli(rest, {
       cwd,
+      ...toStep,
       environment: dispatch.env ?? currentProcessEnvironment(),
       out: writeLine(dispatch.stdout),
       err: writeLine(dispatch.stderr),
@@ -309,11 +335,30 @@ async function dispatchRepositoryToolSubcommand(input: {
     });
   }
 
+  if (command === 'batch') {
+    const { runBatchCli } = await loadOnDemand(() => import('../run/batch-cli.ts'));
+    return await runBatchCli(rest, {
+      cwd,
+      environment: dispatch.env ?? currentProcessEnvironment(),
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
   if (command === 'projects') {
     const { runMachineProjectsCli } = await loadOnDemand(
       () => import('../../../quality/src/project/machine-cli.ts'),
     );
     return await runMachineProjectsCli(rest, {
+      cwd,
+      out: writeLine(dispatch.stdout),
+      err: writeLine(dispatch.stderr),
+    });
+  }
+
+  if (command === 'backup') {
+    const { runBackupCli } = await loadOnDemand(() => import('../work-backup/cli.ts'));
+    return await runBackupCli(rest, {
       cwd,
       out: writeLine(dispatch.stdout),
       err: writeLine(dispatch.stderr),
@@ -409,6 +454,7 @@ export async function dispatchDelegatedDevkitSubcommand(
     subcommand: command,
     args: rest,
     env: input.env,
+    stderr: input.stderr,
   });
   if (delegated.delegated) return delegated.exitCode ?? 0;
 
@@ -423,20 +469,39 @@ export async function dispatchDelegatedDevkitSubcommand(
     if (machineDelegated.delegated) return machineDelegated.exitCode ?? 0;
   }
 
+  const sleep =
+    input.ownsProcess && command === 'run'
+      ? await (await loadOnDemand(() => import('../node/command-rest.ts'))).commandRest([
+          command,
+          ...rest,
+        ])
+      : undefined;
   const step = (input.env ?? currentProcessEnvironment()).STITCHKIT_STEPS
-    ? (await loadOnDemand(() => import('./cli-steps.ts'))).openDevkitStep(
-        command,
-        rest,
-        cwd,
-      )
+    ? await openStep(command, rest, cwd, sleep?.resumed?.state.step ?? null)
     : null;
   try {
-    const code = await dispatchDelegatedBody(command, rest, cwd, input, step);
+    const code = await dispatchDelegatedBody(command, rest, cwd, input, step, sleep);
     step?.finishExit(code);
     return code;
   } finally {
     step?.dispose();
   }
+}
+
+/** Tell whoever started the command what it does, as the step a run that slept was told as before. */
+async function openStep(
+  command: string,
+  rest: readonly string[],
+  cwd: string,
+  begun: BegunStep | null,
+): Promise<DevkitStepHandle | null> {
+  // load-on-demand: only a command that somebody wants to be told about words its step.
+  const { openDevkitStep } = await loadOnDemand(() => import('./cli-steps.ts'));
+  const open = () => openDevkitStep(command, rest, cwd);
+  if (begun === null) return open();
+  // load-on-demand: only a run that slept has a step to go on with.
+  const { continueStep } = await loadOnDemand(() => import('./step-continued.ts'));
+  return continueStep(begun, Bun.env, open);
 }
 
 // load-on-demand: one call runs one command, and each command loads its own code.
@@ -446,6 +511,7 @@ async function dispatchDelegatedBody(
   cwd: string,
   input: DelegatedDispatchInput,
   step: DevkitStepHandle | null,
+  sleep: CommandRest | undefined,
 ): Promise<number | null> {
   const onStepOutput = step?.onStepOutput;
   try {
@@ -460,7 +526,10 @@ async function dispatchDelegatedBody(
       const runPlace =
         input.runPlace ??
         (await loadOnDemand(() => import('../node/run-place-cli.ts'))).runNodePlaceCli;
-      return await runPlace(rest, onStepOutput ? { onStepOutput } : undefined);
+      return await runPlace(rest, {
+        ...(onStepOutput ? { onStepOutput } : {}),
+        ...(sleep ? { rest: sleep } : {}),
+      });
     }
 
     if (command === 'dev') {
@@ -502,7 +571,9 @@ async function dispatchDelegatedBody(
       rest,
       cwd,
       dispatch: input,
-      ...(onStepOutput ? { onStepOutput } : {}),
+      ...(step === null
+        ? {}
+        : { onStepOutput: step.onStepOutput, onStepRefusal: step.onStepRefusal }),
     });
     if (repositoryToolCode !== null) return repositoryToolCode;
 

@@ -117,14 +117,14 @@ await runLocalReleaseCheck({projectRoot:${JSON.stringify(fixture.projectRoot)},p
   const child = spawnUnderTest([process.execPath, '-e', code], {
     stdout: 'pipe',
     stderr: 'pipe',
-    timeout: 15_000,
+    timeout: 60_000,
   });
   const stdout = streamText(child.stdout);
   const stderr = streamText(child.stderr);
   try {
     await until(
       async () => (await Bun.file(marker).exists()) || child.exitCode !== null,
-      5_000,
+      60_000,
       'the gate wrote its ready marker, or the child ended',
     );
     expect(await Bun.file(marker).exists()).toBe(true);

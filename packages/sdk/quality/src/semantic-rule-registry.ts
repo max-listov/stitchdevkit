@@ -140,6 +140,18 @@ export const SEMANTIC_RULES = [
     hint: 'Use buildBunProgram of stitchkit/service-host, or start the command in node_modules/.cache; another place needs // compiles-in: <reason>.',
   },
   {
+    id: 'client-rights-by-hand',
+    severity: 'error',
+    summary: 'right(s) of other programs in a shape of their own',
+    hint: 'Declare places, abilities and actions with defineAccess of stitchkit/local-service/contract, and ask createLocalAccessStore before each action.',
+  },
+  {
+    id: 'swift-popover-by-hand',
+    severity: 'error',
+    summary: 'popover(s) placed by AppKit alone',
+    hint: 'Show it with StitchPopover of stitchkit-macos, which keeps it on the screen, or explain the direct call with // popover-place: <reason>.',
+  },
+  {
     id: 'forgotten-assertion-await',
     severity: 'error',
     summary: 'asynchronous assertion(s) without await',

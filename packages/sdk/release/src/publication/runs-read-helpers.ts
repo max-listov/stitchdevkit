@@ -176,6 +176,8 @@ export function foldPublicationRecord(input: {
       ...(actor ? { actor } : {}),
       ...(attemptNumber !== undefined ? { attemptNumber } : {}),
       ...(cwd !== undefined ? { cwd } : {}),
+      publishedAt: value.payload.publishedAt ?? existing?.publishedAt ?? null,
+      pausedBefore: value.payload.pausedBefore ?? null,
       ...((value.payload.releaseIntent ?? existing?.releaseIntent)
         ? { releaseIntent: value.payload.releaseIntent ?? existing?.releaseIntent }
         : {}),

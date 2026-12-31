@@ -150,17 +150,19 @@ async function journalPage(
   query: SystemdJournalQuery,
   maxLines: number,
   after: readonly string[],
+  /** `+` counts from the beginning of what is asked, where the bare number counts from its end. */
+  sign: '' | '+' = '',
 ): Promise<Awaited<ReturnType<typeof journalEntries>> & { oversized: boolean }> {
   for (let lines = maxLines; ; lines = Math.max(1, Math.floor(lines / 2))) {
     try {
-      const page = await journalEntries(query, ['--lines', String(lines), ...after]);
+      const page = await journalEntries(query, ['--lines', `${sign}${lines}`, ...after]);
       return { ...page, oversized: false };
     } catch (error) {
       if (!overranCommandBound(error, 'output-budget')) throw error;
       if (lines === 1) break;
     }
   }
-  const one = await journalEntries(query, ['--lines', '1', ...after], 'shortened');
+  const one = await journalEntries(query, ['--lines', `${sign}1`, ...after], 'shortened');
   return { ...one, oversized: true };
 }
 
@@ -217,7 +219,9 @@ export async function readSystemdJournalLog(input: {
   };
   const requested = input.after === undefined ? null : decodeCursor(input.after);
   const oldest = () => oldestJournalCursor(input.query);
-  if (input.after !== undefined && requested === null) {
+  /* The position an empty journal was answered with: whatever it holds by now comes after it. */
+  const fromBeginning = input.after === CURSOR_PREFIX;
+  if (input.after !== undefined && requested === null && !fromBeginning) {
     const available = await oldest();
     return RuntimeTargetLogSliceSchema.parse({
       schema: 'runtime-target-log-slice/v1',
@@ -230,7 +234,12 @@ export async function readSystemdJournalLog(input: {
   const page = await journalPage(
     input.query,
     input.maxLines,
-    requested === null ? [] : ['--after-cursor', requested],
+    fromBeginning
+      ? ['--since', '@0']
+      : requested === null
+        ? []
+        : ['--after-cursor', requested],
+    fromBeginning ? '+' : '',
   );
   const nothingNew = requested !== null && page.entries.length === 0 && page.quiet;
   if (page.exitCode !== 0 && !nothingNew) {

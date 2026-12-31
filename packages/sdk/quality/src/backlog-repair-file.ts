@@ -1,5 +1,6 @@
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { withOrderedHeader } from './document-header-order.ts';
 import { publishDocument, withDocumentLock } from './document-lock.ts';
 import { assertTaskWaitingOnDocument } from './task-waiting-on-write.ts';
 
@@ -26,6 +27,7 @@ export async function replaceInspectedBacklogFile(input: {
   if ((await realpath(target)) !== target) {
     throw new Error(`backlog-repair-symlink-refused: ${input.file}`);
   }
+  const contents = withOrderedHeader(input.contents) ?? input.contents;
   await withDocumentLock(target, async (lock) => {
     const before = await lstat(target);
     if (!before.isFile() || before.isSymbolicLink()) {
@@ -49,7 +51,7 @@ export async function replaceInspectedBacklogFile(input: {
     await publishDocument(target, before, async (staged) => {
       const handle = await open(staged, 'wx', before.mode);
       try {
-        await handle.writeFile(input.contents);
+        await handle.writeFile(contents);
         await handle.chmod(before.mode);
         await handle.sync();
       } finally {

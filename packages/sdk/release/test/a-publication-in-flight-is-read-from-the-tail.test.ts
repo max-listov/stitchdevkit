@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   type NodePublication,
@@ -7,6 +7,7 @@ import {
 } from 'stitchdevkit/release/run-observation';
 import type { ProcessOwnerEvidence } from 'stitchkit/process';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import { roots } from '../src/node/observation/observation-journal-layout.ts';
 import { declarePublicationCandidateLocked } from '../src/publication/candidate-observer.ts';
 import {
@@ -284,6 +285,40 @@ describe('the publisher of a run', () => {
 });
 
 describe('a journal that cannot be read is not an empty one', () => {
+  test('read again tells of a new record, a removed one and a broken one', async () => {
+    const root = await tempRoot('node-publications-again-');
+    const run = declared();
+    await record(root, run, 'gate', '10:00:00');
+    const { entries } = roots(root);
+    const past = new Date(Date.now() - 60_000);
+    const names = () => readdir(entries).then((all) => all.sort());
+    const stageOf = async () => (await read(root, '10:05:00'))[0]?.stage ?? null;
+    /* A file written less than a second ago is not remembered at all, so the wait is for the memory to begin. */
+    const remembered = async (file: string) =>
+      until(async () => Date.now() - (await stat(file)).ctimeMs > 1_100);
+    const [first = ''] = await names();
+    await remembered(path.join(entries, first));
+    expect(await stageOf()).toBe('gate');
+    expect(await stageOf()).toBe('gate');
+    await record(root, run, 'ci', '10:01:00');
+    expect(await stageOf()).toBe('ci');
+    const [, second = ''] = await names();
+    const file = path.join(entries, second);
+    await remembered(file);
+    expect(await stageOf()).toBe('ci');
+    /* Broken where it lies, with its length and its time kept: the directory does not move. */
+    const text = await readFile(file, 'utf8');
+    await utimes(file, past, past);
+    await remembered(file);
+    expect(await stageOf()).toBe('ci');
+    await writeFile(file, text.replace('"running"', '"runnin?"'));
+    await utimes(file, past, past);
+    const broken = await readNodePublications({ publicationRoot: root });
+    expect(broken).toMatchObject({ status: 'unavailable', reason: 'record-invalid' });
+    await unlink(file);
+    expect(await stageOf()).toBe('gate');
+  });
+
   test('a machine that never published has nothing in flight', async () => {
     const root = await tempRoot('node-publications-');
     expect(await read(root, '10:00:00')).toEqual([]);
@@ -334,6 +369,7 @@ describe('a journal that cannot be read is not an empty one', () => {
         tag: 'v1.2.4',
         cwd: repoDir,
         stages: ['gate', 'npm'],
+        publishStage: 'npm',
         ciUrl: null,
         releaseUrl: null,
       },
@@ -388,6 +424,7 @@ describe('a journal that cannot be read is not an empty one', () => {
         sha: SHA,
         tag: null,
         stages: ['gate'],
+        publishStage: 'gate',
         ciUrl: null,
         releaseUrl: null,
       },

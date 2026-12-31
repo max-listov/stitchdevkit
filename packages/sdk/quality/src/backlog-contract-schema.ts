@@ -10,6 +10,7 @@ import {
   OutboxRecipientKeySchema,
   RequiredFieldSchema,
   RequiredParticipantRoleSchema,
+  RequiredSectionSchema,
   type RequirementBasis,
   RuleSinceSchema,
 } from './passport-rules-schema.ts';
@@ -219,6 +220,8 @@ export const BacklogContractInputSchema = z.strictObject({
    * a repository could speak, and named it after the one reader that listened.
    */
   requiredFields: z.array(RequiredFieldSchema).optional(),
+  /** Sections a live task must have, each from the date it began. */
+  requiredSections: z.array(RequiredSectionSchema).optional(),
   /** Roles the `participants` log must carry, each from the date it began. */
   requiredParticipantRoles: z.array(RequiredParticipantRoleSchema).optional(),
   ownerAcceptedHistory: z.array(OwnerAcceptedHistorySchema).optional(),

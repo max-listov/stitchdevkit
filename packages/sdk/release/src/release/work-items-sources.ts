@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
+import { DocumentIdSchema } from '../../../quality/src/document-id-schema.ts';
 import { stampInstant } from '../../../quality/src/document-time.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { frontmatterHeader } from '../../../src/frontmatter.ts';
@@ -52,7 +53,8 @@ const WorkItemFrontmatterSchema = z
   .object({
     status: z.string().optional(),
     completed: z.union([z.string(), z.date()]).optional(),
-    workItemId: z.string().min(1).optional(),
+    id: DocumentIdSchema.optional().catch(undefined),
+    'requested-by': z.string().optional().catch(undefined),
   })
   .loose();
 
@@ -99,18 +101,41 @@ export function normalizeProjectId(candidate: string | undefined): string | null
   return parsed.success ? parsed.data : null;
 }
 
+/** A closed task of a release, with what decides whether it stays when the release holds too many. */
+export interface ClosedWorkItem {
+  readonly reference: ReleaseWorkItemReference;
+  /** Another project asked for it, and may wait for this release. */
+  readonly awaited: boolean;
+  readonly completedMs: number;
+}
+
+function closedWorkItem(
+  reference: ReleaseWorkItemReference,
+  header: z.infer<typeof WorkItemFrontmatterSchema>,
+): ClosedWorkItem {
+  const asked = header['requested-by']?.trim() ?? '';
+  const own = [reference.projectId, `${reference.projectId}-dev`];
+  const completed =
+    typeof header.completed === 'string' ? stampInstant(header.completed) : null;
+  return {
+    reference,
+    awaited: asked.includes('/') && !own.includes(asked.split('/').at(-1) ?? ''),
+    completedMs: completed ?? 0,
+  };
+}
+
 function buildWorkItemReference(input: {
   projectId: string;
   repositoryId: string;
   locator: string;
   bytes: Uint8Array;
-  workItemId?: string;
+  id: string | undefined;
   capturedAt: string;
 }): ReleaseWorkItemReference | null {
   const parsed = ReleaseWorkItemReferenceSchema.safeParse({
     projectId: input.projectId,
     repositoryId: input.repositoryId,
-    workItemId: input.workItemId ?? path.basename(input.locator, '.md'),
+    workItemId: input.id ?? path.basename(input.locator, '.md'),
     snapshot: {
       revision: `blob:${gitBlobId(input.bytes)}`,
       sha256: sha256Hex(input.bytes),
@@ -162,7 +187,7 @@ export async function collectFromSameRepository(input: {
   projectId: string;
   repositoryId: string;
   capturedAt: string;
-}): Promise<{ hasBacklog: boolean; items: ReleaseWorkItemReference[] }> {
+}): Promise<{ hasBacklog: boolean; items: ClosedWorkItem[] }> {
   const doneRelative = `${input.docRoot.replace(/\/+$/u, '')}/backlog/done`;
   const [hasAtTarget, hasAtPrev] = await Promise.all([
     runGitText(input.repositoryRoot, [
@@ -206,7 +231,7 @@ export async function collectFromSameRepository(input: {
   );
   if (!diff.ok) return { hasBacklog: true, items: [] };
 
-  const items: ReleaseWorkItemReference[] = [];
+  const items: ClosedWorkItem[] = [];
   for (const locator of parseAddedOrRenamedPaths(diff.stdout).sort()) {
     if (
       !locator.endsWith('.md') ||
@@ -227,10 +252,10 @@ export async function collectFromSameRepository(input: {
       repositoryId: input.repositoryId,
       locator,
       bytes,
-      ...(frontmatter.workItemId ? { workItemId: frontmatter.workItemId } : {}),
+      id: frontmatter.id,
       capturedAt: input.capturedAt,
     });
-    if (reference !== null) items.push(reference);
+    if (reference !== null) items.push(closedWorkItem(reference, frontmatter));
   }
   return { hasBacklog: true, items };
 }
@@ -241,7 +266,7 @@ export async function collectFromCompanionRoot(input: {
   windowStartMs: number;
   windowEndMs: number;
   capturedAt: string;
-}): Promise<{ hasBacklog: boolean; items: ReleaseWorkItemReference[] }> {
+}): Promise<{ hasBacklog: boolean; items: ClosedWorkItem[] }> {
   const passport = parsePassportJson(
     await readTextOrNull(path.join(input.companionRoot, '.passport.json')),
   );
@@ -254,7 +279,7 @@ export async function collectFromCompanionRoot(input: {
     normalizeProjectId(passport?.identity?.project) ?? input.fallbackProjectId;
   const repositoryId =
     passport?.identity?.repositoryId ?? path.basename(input.companionRoot);
-  const items: ReleaseWorkItemReference[] = [];
+  const items: ClosedWorkItem[] = [];
   const files = entries
     .filter(
       (entry) =>
@@ -290,10 +315,10 @@ export async function collectFromCompanionRoot(input: {
       repositoryId,
       locator,
       bytes,
-      ...(frontmatter.workItemId ? { workItemId: frontmatter.workItemId } : {}),
+      id: frontmatter.id,
       capturedAt: input.capturedAt,
     });
-    if (reference !== null) items.push(reference);
+    if (reference !== null) items.push(closedWorkItem(reference, frontmatter));
   }
   return { hasBacklog: true, items };
 }

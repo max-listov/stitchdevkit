@@ -11,11 +11,8 @@ import {
   runNodeRunQueueCli,
 } from '../src/node/run-queue-cli.ts';
 import { admitRun, type RunAdmissionOutcome } from '../src/run/admission.ts';
-import {
-  enterRunQueue,
-  readRunWaiters,
-  runQueueFile,
-} from '../src/run/admission-queue.ts';
+import { enterRunQueue, readRunWaiters } from '../src/run/admission-queue.ts';
+import { runQueueFile } from '../src/run/admission-registry.ts';
 import { NodeQueueSnapshotSchema, readNodeQueue } from '../src/run/node-queue.ts';
 import { RUN_WAITER_AGING_SECONDS } from '../src/run/run-line-order.ts';
 import { lowerRuns, raiseRuns } from '../src/run/run-raise-command.ts';

@@ -1,13 +1,12 @@
 import { loadOnDemand } from '../../../src/load-on-demand.ts';
+import { withSharedUmask } from '../../../src/shared-umask.ts';
 import {
   LAUNCHER_REFUSAL_FILE_ENVIRONMENT,
   leaveLauncherRefusal,
 } from '../artifact/launcher-refusal.ts';
 import type { ReleaseProject } from '../contract/project.ts';
-import { ReleaseCommandSchema } from '../engine/schema-core.ts';
-import { withReleaseUmask } from './release-umask.ts';
+import { ReleaseCommandSchema } from '../engine/release-command-name.ts';
 import type { RunnerCommand, RunnerContext } from './runner-command.ts';
-import { projectWithNodeRuntimeRoot } from './runner-node-context.ts';
 
 const OPERATOR_COMMAND_NAMES: ReadonlySet<string> = new Set([
   'read-deployment-reservation-recovery',
@@ -98,6 +97,19 @@ async function resolveEngineCommand(name: string | undefined): Promise<RunnerCom
   return (await loadOnDemand(() => import('./runner-run.ts'))).runReleaseCommand;
 }
 
+/** A project whose root the node already answered is read as it is; any other asks this node's registry. */
+async function withBoundRuntimeRoot(
+  project: ReleaseProject,
+  targetRoot: string | undefined,
+): Promise<ReleaseProject> {
+  if (project.runtimeRoot) return project;
+  // load-on-demand: the node's profile is read only for a project that is not bound to its root yet.
+  const { projectWithNodeRuntimeRoot } = await loadOnDemand(
+    () => import('./runner-node-context.ts'),
+  );
+  return await projectWithNodeRuntimeRoot(project, {}, targetRoot);
+}
+
 export async function runReleaseEngineCli(
   project: ReleaseProject,
   projectRoot: string,
@@ -110,10 +122,10 @@ export async function runReleaseEngineCli(
       commandName !== undefined &&
       commandName !== 'lock-wait-seconds' &&
       INSPECTION_COMMAND_NAMES.has(commandName)
-        ? await projectWithNodeRuntimeRoot(project, {}, capabilities.targetRoot)
+        ? await withBoundRuntimeRoot(project, capabilities.targetRoot)
         : project;
     const command = await resolveEngineCommand(commandName);
-    await withReleaseUmask(() =>
+    await withSharedUmask(() =>
       command({
         project: inspectedProject,
         projectRoot,

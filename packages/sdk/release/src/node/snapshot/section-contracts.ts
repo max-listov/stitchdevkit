@@ -363,6 +363,8 @@ const ActiveRunSummaryContract = contractObject({
   raised: contractAdded(contractNullable(RunRaiseSummaryContract)),
   /** It has the place kept for short runs, beside the ordinary ones. */
   shortPlace: contractAdded(contractBoolean()),
+  /** It has the place of the resource it needs, and no ordinary one. */
+  resourcePlace: contractAdded(contractBoolean()),
   /** How long such a run usually takes; `null` when too few are known. */
   usualMs: contractAdded(contractNullable(contractNonNegInt())),
   /** The word that started it out of turn, above the limit when every place was taken. */
@@ -386,10 +388,14 @@ const QueuedRunSummaryContract = contractObject({
   enqueuedAt: contractUtcInstant(),
   /** The id to raise it by: `node-run-queue raise --run <waitId>`. */
   waitId: contractAdded(contractNonEmptyString(64)),
+  /** The number it will have in its place and in the history; `null` when it has none yet. */
+  runId: contractAdded(contractNullable(contractNonEmptyString(64))),
   project: contractAdded(contractNullable(contractNonEmptyString(256))),
   raised: contractAdded(contractNullable(RunRaiseSummaryContract)),
   /** Known to be short: it goes before the long runs. */
   short: contractAdded(contractBoolean()),
+  /** It waits for the place of the resource it needs, and for no ordinary one. */
+  resourcePlace: contractAdded(contractBoolean()),
   /** Why it goes as a long one; `null` for a short one. */
   whyLong: contractAdded(contractNullable(contractNonEmptyString(256))),
   usualMs: contractAdded(contractNullable(contractNonNegInt())),

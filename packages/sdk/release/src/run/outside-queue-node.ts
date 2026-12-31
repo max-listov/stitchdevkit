@@ -15,6 +15,8 @@ import { measureBuildsOutsideQueue } from './outside-queue-builds.ts';
 export interface MeasureWindow {
   wait?: (milliseconds: number) => Promise<void>;
   signal?: AbortSignal;
+  /** How long to measure, when not the `windowSeconds` the node declares. */
+  seconds?: number;
 }
 
 /** What a node has to declare before heavy work outside its queue can be measured. */
@@ -60,12 +62,14 @@ export async function resolveNodeOutsideQueue(
   return {
     status: 'declared',
     policy,
-    measure: async (window = {}) => {
+    measure: async ({ seconds, ...window } = {}) => {
+      const measured =
+        seconds === undefined ? policy : { ...policy, windowSeconds: seconds };
       const found =
         slice === undefined
-          ? await measureBuildsOutsideQueue({ policy, holders, ...window })
+          ? await measureBuildsOutsideQueue({ policy: measured, holders, ...window })
           : await measureOutsideQueue({
-              policy,
+              policy: measured,
               slice,
               ...(window.wait ? { wait: window.wait } : {}),
             });

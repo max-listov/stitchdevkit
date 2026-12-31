@@ -4,6 +4,7 @@ import { userInfo } from 'node:os';
 import path from 'node:path';
 import { requireProcessSync } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { thisAccountName } from '../../src/this-account.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { SystemdManagedPolicySchema } from '../src/contract/systemd-policy.ts';
 import {
@@ -133,7 +134,7 @@ describe('a unit that cannot enter its node directory is refused before the swit
   });
 
   test('the node is asked for the account and the directory it really has', async () => {
-    const me = userInfo();
+    const me = { ...userInfo(), username: thisAccountName() };
     const account = await readUnitAccount(me.username, me.username);
     expect(account.uid).toBe(me.uid);
     expect(account.gids).toContain(me.gid);
@@ -156,7 +157,7 @@ describe('a unit that cannot enter its node directory is refused before the swit
    * admission, and `current` still names the release that served before.
    */
   test('a refused release leaves current on the release that served', async () => {
-    const me = userInfo();
+    const me = { ...userInfo(), username: thisAccountName() };
     const f = await createReleaseFixture();
     await runRelease(ReleaseOptionsSchema.parse(f.options));
     const served = await readlink(path.join(f.runtimeRoot, 'current'));

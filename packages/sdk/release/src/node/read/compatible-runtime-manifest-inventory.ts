@@ -5,10 +5,8 @@ import {
   Sha256HexSchema,
   UtcInstantSchema,
 } from '../../../../src/wire-primitives.ts';
-import {
-  ProductionRuntimeManifestSchema,
-  RuntimeManifestLifecycleTransitionSchema,
-} from '../../contract/runtime-manifest.ts';
+import { RuntimeManifestLifecycleTransitionSchema } from '../../contract/active-runtime-manifest.ts';
+import { ProductionRuntimeManifestSchema } from '../../contract/runtime-manifest.ts';
 import {
   type ActiveRuntimeManifestInventoryReadResult,
   ActiveRuntimeManifestInventoryReadResultSchema,

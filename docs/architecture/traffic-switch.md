@@ -90,7 +90,8 @@ A connection kept alive and idle when the old process leaves is the one thing a 
 lose, and only on direct access. The old process closes idle connections at the end of its
 `--idle-grace`; a client that sends its next request on such a connection at that moment meets a
 closed connection, which is the HTTP/1.1 keep-alive race any server that closes idle connections
-has. Measured with 32 active and 256 idle clients over 100 updates: 14 of 1 812 631 requests
+has. Clients that keep their connections busy do not meet it, so the test above counts every lost
+request as a fault. Measured with 32 active and 256 idle clients over 100 updates: 14 of 1 812 631 requests
 failed directly against the switch, 0 of 1 712 112 behind nginx, which retries a request that met
 a closed upstream connection before sending anything. A client that reaches the switch directly
 retries such a request itself, as clients do for any keep-alive server.
@@ -100,7 +101,8 @@ retries such a request itself, as clients do for any keep-alive server.
 A restart (`systemctl restart`) is a stop followed by a start: the next process starts only once
 the old one has exited. On `SIGTERM` the switch leaves without losing a request:
 
-1. It closes its copy of the listener; the socket stays open in systemd.
+1. It closes its copy of the listener; the socket stays open in systemd. It goes on only when every
+   connection it took before that is counted, so one taken at the last moment is answered too.
 2. Every answer written from then on carries `Connection: close`, so a client on a kept-alive
    connection opens a new one, which waits for the next process.
 3. Connections still open get `--idle-grace` (1 s) to send one more request; then idle ones are

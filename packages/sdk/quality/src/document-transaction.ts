@@ -1,12 +1,13 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { withOrderedHeader } from './document-header-order.ts';
 import { publishDocument, withDocumentLock } from './document-lock.ts';
 import { assertTaskWaitingOnDocument } from './task-waiting-on-write.ts';
 
 /**
  * One canonical target, one read/admit/transform/publish transaction, including
- * independent CLI processes.
+ * independent CLI processes. What is written has its header in the one order, whoever wrote it before.
  */
 export async function rewriteDocument<T>(
   input: { file: string; signal?: AbortSignal },
@@ -27,10 +28,11 @@ export async function rewriteDocument<T>(
       const source = await readFile(real, 'utf8');
       assertTaskWaitingOnDocument(source, input.file);
       const next = await transform({ real, source });
-      assertTaskWaitingOnDocument(next.source, input.file);
+      const text = withOrderedHeader(next.source) ?? next.source;
+      assertTaskWaitingOnDocument(text, input.file);
       const attributes = await stat(real);
       await publishDocument(real, attributes, async (staged) => {
-        await writeFileExactMode(staged, next.source, {
+        await writeFileExactMode(staged, text, {
           mode: attributes.mode & 0o777,
           flag: 'wx',
         });

@@ -4,6 +4,7 @@ import type {
   RuntimeObservedIdentity,
   RuntimeTarget,
 } from '../../contract/runtime-owner.ts';
+import type { LogSource } from '../../log-follow/source.ts';
 import type { RuntimeEffectDriver } from '../operation/operation-driver.ts';
 import type { RuntimeTargetLogSlice } from '../owner/owner-outcomes.ts';
 import type { ObservedTargetListing } from '../target/observed-targets.ts';
@@ -82,6 +83,8 @@ export interface RuntimeTargetAdapter<TTarget extends RuntimeTarget = RuntimeTar
     maxLines: number;
     secrets?: readonly string[];
     declaredSecretNames?: number;
+    /** Told where this page came from, so that a reader who follows the log is woken by that source. */
+    onSource?: (source: LogSource) => void;
     signal: AbortSignal;
   }): Promise<RuntimeTargetLogSlice>;
 }

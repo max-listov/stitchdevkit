@@ -7,6 +7,7 @@ import type {
 } from '../../../src/run-progress-contract.ts';
 import type { OutOfTurnGrant, OutOfTurnWord, RunTime } from '../../../src/run-times.ts';
 import { operatorLine } from '../engine/command-output.ts';
+import { errorRecordText } from '../engine/error-record.ts';
 import { passportProjectOf } from '../product/passport-project.ts';
 import { measureReleaseHeadroom } from '../release/headroom.ts';
 import {
@@ -14,8 +15,12 @@ import {
   describeRunAdmission,
   type RunAdmissionOutcome,
 } from '../run/admission.ts';
+import { MACHINE_BUSY, START_GAP } from '../run/admission-place.ts';
 import { describeRunEnvelope } from '../run/envelope.ts';
 import { resolveVerifiedRunLauncher } from '../run/launcher-origin.ts';
+import { memoryShortage } from '../run/memory-turn.ts';
+import { createOutsideNames } from '../run/outside-queue-names.ts';
+import { batchSessionOf } from '../run/run-batch-rule.ts';
 import { resolveRunCwd } from '../run/run-cwd.ts';
 import {
   firstAndMoreTasks,
@@ -27,22 +32,27 @@ import {
   writeRunDescription,
 } from '../run/run-description.ts';
 import { resolveRunActor, runInitiatorOf } from '../run/run-origin.ts';
+import { repeatKeyOf } from '../run/run-supersede.ts';
 import { createWaitLog, type WaitsOn, waitsOnMemory } from '../run/run-waits.ts';
 import { measureAvailableMemory, ownCgroup } from '../system/cgroup-memory.ts';
+import { processTreeMemoryBytes } from '../system/process-tree-memory.ts';
+import type { CommandRest } from './command-rest.ts';
 import type { HeldNodeRun, HeldQueueRun } from './held-run.ts';
 import {
+  heavyShortRun,
   type KnownRun,
   knownRun,
+  neededMemory,
   promisedBudget,
-  shortRunByBudget,
-  shortRunByItsMemory,
 } from './known-run.ts';
+import { machineOverload } from './machine-overload.ts';
 import type { ReleaseMemoryPauseRestoreOptions } from './memory/pause-restore.ts';
 import {
   admitRunPlaceHeadroom,
   type RunPlaceHeadroomDeps,
 } from './memory/run-headroom.ts';
 import { RELEASE_MEMORY_PAUSES } from './memory/stand-pause.ts';
+import { createBatchAsker } from './run-batch-ask.ts';
 import {
   admissionWaitsOut,
   type BusyAttempt,
@@ -50,6 +60,7 @@ import {
   type NodeRunWait,
   standInNodeLine,
 } from './run-line.ts';
+import { runTreeLimit } from './run-memory-guard.ts';
 import { combineFailure } from './run-place-scope.ts';
 import {
   deliveryLimitMs,
@@ -76,6 +87,10 @@ export type NodeRunPlace =
       wrapper: readonly string[];
       /** The scope's `MemoryMax`, or `null` on queue-only hosts without cgroup limits. */
       memoryMb: number | null;
+      /** The most the processes of the run may hold on a Mac, where no scope limits them (`run-memory-guard.ts`). */
+      treeLimitBytes?: number;
+      /** How much of the room for compressed memory was taken as it was given its place; `null`: could not be measured. */
+      compressorShare?: number | null;
       /** The admission identifier of the granted place, when admitted through the node registry. */
       admissionId?: string;
       /** Where executors inside this run publish live progress (`<stateRoot>/run-progress`). */
@@ -90,6 +105,8 @@ export type NodeRunPlace =
       outOfTurn?: OutOfTurnGrant | null;
       /** It has the place kept for short runs. */
       shortPlace?: boolean;
+      /** It has the place of the resource it needs, and no ordinary one. */
+      resourcePlace?: boolean;
       /** What it waited for until it got this place. */
       waited?: RunTime['waited'];
       /** The lock files of the shared resources of the node (`resource-locks`). */
@@ -141,35 +158,216 @@ const busyPlace = (
 });
 
 /** An admission the run waits out, or the refusal it ends with. */
-const refusedPlace = (
+async function refusedPlace(
   admission: Extract<RunAdmissionOutcome, { status: 'refused' }>,
-): BusyAttempt | { status: 'refused'; message: string } =>
-  admissionWaitsOut(admission.reason)
-    ? {
-        ...busyPlace(describeRunAdmission(admission)),
-        ...(admission.behindRaised ? { behindRaised: true } : {}),
-        ...(admission.waitsOn ? { waitsOn: admission.waitsOn } : {}),
-      }
-    : { status: 'refused', message: describeRunAdmission(admission) };
+  nameOutside: (() => Promise<string>) | undefined,
+): Promise<BusyAttempt | { status: 'refused'; message: string }> {
+  const message = describeRunAdmission(admission);
+  if (!admissionWaitsOut(admission.reason)) return { status: 'refused', message };
+  /* The load moves with every ask, so the wait is said again by the reason and not by the figure. */
+  const byLoad = admission.reason === MACHINE_BUSY;
+  return {
+    ...busyPlace(
+      byLoad ? `${message}${(await nameOutside?.()) ?? ''}` : message,
+      byLoad || admission.reason === START_GAP ? admission.reason : undefined,
+    ),
+    ...(admission.behindRaised ? { behindRaised: true } : {}),
+    ...(admission.waitsOn ? { waitsOn: admission.waitsOn } : {}),
+  };
+}
 
-/** How long it usually takes, whether it is short and what it delivers, as the line and the place say it. */
-const expectedOf = (
+type AskingRun = Pick<
+  Parameters<typeof askForNodeRunPlace>[0],
+  'needs' | 'outOfTurn' | 'deliveries'
+>;
+
+/** Whether the run takes the place of the resource it needs; one out of turn starts by its word instead. */
+const takesResourcePlace = (
   known: KnownRun | undefined,
-  deliveries: readonly string[] | undefined,
-) =>
-  known || deliveries
+  { needs = [], outOfTurn }: AskingRun,
+): boolean => known?.light === true && needs.length > 0 && outOfTurn === undefined;
+
+const isShort = (known: KnownRun | undefined): known is KnownRun =>
+  known !== undefined && known.whyLong === null;
+
+/** What a short run asks with: a heavy one goes first in the line, and takes an ordinary place. */
+const shortRequest = (known: KnownRun | undefined, asking: AskingRun) =>
+  isShort(known) && !asking.outOfTurn
+    ? {
+        short: {
+          places: known.shortPlaces,
+          whyOrdinary: heavyShortRun(known, asking.needs ?? []),
+        },
+      }
+    : {};
+
+/** How long it usually takes, which place it takes and what it delivers, as the line and the place say it. */
+const expectedOf = (known: KnownRun | undefined, asking: AskingRun) =>
+  known || asking.deliveries
     ? {
         expected: {
           usualMs: known?.usualMs ?? null,
-          short: (known?.short ?? null) !== null,
+          short: isShort(known),
           whyLong: known?.whyLong ?? null,
-          deliveries: [...(deliveries ?? [])],
+          resourcePlace: takesResourcePlace(known, asking),
+          deliveries: [...(asking.deliveries ?? [])],
         },
       }
     : {};
 
 const withRuntime = (runtimeMaxSeconds?: number) =>
   runtimeMaxSeconds === undefined ? {} : { runtimeMaxSeconds };
+
+/** The place on a node without budgets: the queue alone admits the run, and nothing bounds it. */
+async function askOnQueueNode(
+  input: Parameters<typeof askForNodeRunPlace>[0],
+  queuePolicy: NonNullable<Awaited<ReturnType<typeof readNodeRunQueuePolicy>>>,
+): Promise<PlaceAttempt> {
+  const { outOfTurn, memoryMb } = input;
+  if (outOfTurn && memoryMb === undefined)
+    return {
+      status: 'refused',
+      message:
+        'run-out-of-turn-memory-unknown: this node does not know what a run needs; name it with --memory-mb, and the run starts beside the others when it fits',
+    };
+  const project = input.project ?? null;
+  const launchedBy = await resolveVerifiedRunLauncher({ project });
+  const actor =
+    input.actor !== undefined
+      ? input.actor
+      : input.loadActor
+        ? await input.loadActor()
+        : await resolveRunActor();
+  const known = await input.loadKnown?.(queuePolicy);
+  const resourceLocks = readNodeSettings(
+    queuePolicy.policyDirectory,
+    (all) => all['resource-locks'],
+  );
+  const treeLimitBytes = runTreeLimit({
+    limitGib: readNodeSettings(
+      queuePolicy.policyDirectory,
+      (all) => all['run-memory-limit'],
+    ),
+    memoryMb,
+  });
+  const machine = machineOverload(queuePolicy, input.onUnmeasured);
+  const available = async (): Promise<number | null> => {
+    try {
+      return await measureAvailableMemory();
+    } catch (error) {
+      input.onUnmeasured?.(
+        'memory',
+        `the memory of this machine could not be measured, so it holds no run back: ${errorRecordText(error)}`,
+      );
+      return null;
+    }
+  };
+  const measureHeld = async (pids: ReadonlySet<number>) => {
+    try {
+      return await processTreeMemoryBytes(pids);
+    } catch (error) {
+      input.onUnmeasured?.(
+        'held memory',
+        `what the runs that work hold could not be measured, so nothing is kept free for them: ${errorRecordText(error)}`,
+      );
+      return null;
+    }
+  };
+  const needed = neededMemory({ memory: known?.memory ?? null, memoryMb });
+  let admission: Awaited<ReturnType<typeof admitRun>>;
+  try {
+    admission = await admitRun({
+      ...expectedOf(known, input),
+      ...machine.limits,
+      needsFree: { ...needed, available, measureHeld },
+      deliveryLimitMs: deliveryLimitMs(queuePolicy.policyDirectory),
+      ...shortRequest(known, input),
+      stateRoot: queuePolicy.stateRoot,
+      concurrentRuns: queuePolicy.concurrentRuns,
+      label: input.label,
+      numbered: { visibility: queuePolicy.visibility },
+      project,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      holderLease: true,
+      ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
+      ...(launchedBy ? { launchedBy } : {}),
+      initiator: runInitiatorOf(launchedBy),
+      actor,
+      ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
+      resourceLocks,
+      ...(outOfTurn && memoryMb !== undefined
+        ? {
+            outOfTurn: {
+              word: outOfTurn,
+              memory: {
+                bytes: memoryMb * 1_024 * 1_024,
+                measureAvailableBytes: () => measureAvailableMemory(),
+              },
+            },
+          }
+        : {}),
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.task ? { task: input.task } : {}),
+      ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
+      ...(input.signal ? { signal: input.signal } : {}),
+    });
+  } catch (error) {
+    if (
+      error instanceof NodeStateLockTimeoutError &&
+      error.lockName === 'run-admissions'
+    ) {
+      return busyPlace(describeAdmissionLockBusy(error), 'run-admission-lock-busy');
+    }
+    throw error;
+  }
+  if (admission.status === 'refused') {
+    const refused = await refusedPlace(admission, input.nameOutside);
+    if (
+      refused.status !== 'busy' ||
+      admission.reason === MACHINE_BUSY ||
+      admission.reason === START_GAP ||
+      input.waitId !== undefined
+    )
+      return refused;
+    /* Said as the wait begins and not once its turn has come: a wrong number is named anew while others work. */
+    const short = memoryShortage(needed, await available());
+    return short === null
+      ? refused
+      : {
+          ...refused,
+          message: `${refused.message} Then ${short}`,
+          waitsFor: refused.waitsFor ?? refused.message,
+        };
+  }
+  input.report(`→ run queue: ${describeRunAdmission(admission)} (no cgroup limits)`);
+  const compressorShare = machine.compressorShare();
+  return {
+    status: 'granted',
+    held: null,
+    queueHeld: {
+      schema: 'held-queue-run/v1',
+      admissionId: admission.admissionId,
+      stateRoot: queuePolicy.stateRoot,
+      ownerPid: process.pid,
+    },
+    wrapper: [],
+    memoryMb: null,
+    ...(treeLimitBytes === null ? {} : { treeLimitBytes }),
+    ...(compressorShare === undefined ? {} : { compressorShare }),
+    admissionId: admission.admissionId,
+    progressRoot: path.join(queuePolicy.stateRoot, 'run-progress'),
+    progressVisibility: queuePolicy.visibility,
+    project,
+    actor,
+    outOfTurn: admission.outOfTurn,
+    shortPlace: admission.shortPlace,
+    resourcePlace: admission.resourcePlace,
+    resourceLocks,
+    describe: (description) =>
+      writeRunDescription(queuePolicy.stateRoot, admission.admissionId, description),
+    release: () => admission.release(),
+  };
+}
 
 async function askForNodeRunPlace(input: {
   label: string;
@@ -205,6 +403,10 @@ async function askForNodeRunPlace(input: {
   loadActor?: () => Promise<Actor | null>;
   /** Optional profile file override; defaults to the host's ambient node profile. */
   profileFile?: string;
+  /** The heavy work outside the queue, for a run that waits for the machine (`createOutsideNames`). */
+  nameOutside?: () => Promise<string>;
+  /** Told what of the machine could not be measured, at every ask. */
+  onUnmeasured?: (what: string, detail: string) => void;
   /** Lock-acquisition wait cap for this ask, bounded by the remaining `--wait` budget. */
   lockWaitMs?: number;
   signal?: AbortSignal;
@@ -219,96 +421,7 @@ async function askForNodeRunPlace(input: {
   if (envelope === null) {
     const queuePolicy = await readNodeRunQueuePolicy(input.profileFile);
     if (queuePolicy === null) return { status: 'unmanaged' };
-    const { outOfTurn, memoryMb } = input;
-    if (outOfTurn && memoryMb === undefined)
-      return {
-        status: 'refused',
-        message:
-          'run-out-of-turn-memory-unknown: this node does not know what a run needs; name it with --memory-mb, and the run starts beside the others when it fits',
-      };
-    const project = input.project ?? null;
-    const launchedBy = await resolveVerifiedRunLauncher({ project });
-    const actor =
-      input.actor !== undefined
-        ? input.actor
-        : input.loadActor
-          ? await input.loadActor()
-          : await resolveRunActor();
-    const known = await input.loadKnown?.(queuePolicy);
-    const resourceLocks = readNodeSettings(
-      queuePolicy.policyDirectory,
-      (all) => all['resource-locks'],
-    );
-    let admission: Awaited<ReturnType<typeof admitRun>>;
-    try {
-      admission = await admitRun({
-        ...expectedOf(known, input.deliveries),
-        deliveryLimitMs: deliveryLimitMs(queuePolicy.policyDirectory),
-        ...(known?.short && !outOfTurn
-          ? { short: shortRunByItsMemory(known.short, known.shortPlaces, memoryMb) }
-          : {}),
-        stateRoot: queuePolicy.stateRoot,
-        concurrentRuns: queuePolicy.concurrentRuns,
-        label: input.label,
-        project,
-        ...(input.cwd ? { cwd: input.cwd } : {}),
-        holderLease: true,
-        ...(input.waitId === undefined ? {} : { waitId: input.waitId }),
-        ...(launchedBy ? { launchedBy } : {}),
-        initiator: runInitiatorOf(launchedBy),
-        actor,
-        ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
-        resourceLocks,
-        ...(outOfTurn && memoryMb !== undefined
-          ? {
-              outOfTurn: {
-                word: outOfTurn,
-                memory: {
-                  bytes: memoryMb * 1_024 * 1_024,
-                  measureAvailableBytes: () => measureAvailableMemory(),
-                },
-              },
-            }
-          : {}),
-        ...(input.kind ? { kind: input.kind } : {}),
-        ...(input.task ? { task: input.task } : {}),
-        ...(input.lockWaitMs === undefined ? {} : { waitMs: input.lockWaitMs }),
-        ...(input.signal ? { signal: input.signal } : {}),
-      });
-    } catch (error) {
-      if (
-        error instanceof NodeStateLockTimeoutError &&
-        error.lockName === 'run-admissions'
-      ) {
-        return busyPlace(describeAdmissionLockBusy(error), 'run-admission-lock-busy');
-      }
-      throw error;
-    }
-    if (admission.status === 'refused') return refusedPlace(admission);
-    input.report(`→ run queue: ${describeRunAdmission(admission)} (no cgroup limits)`);
-    return {
-      status: 'granted',
-      held: null,
-      queueHeld: {
-        schema: 'held-queue-run/v1',
-        admissionId: admission.admissionId,
-        stateRoot: queuePolicy.stateRoot,
-        ownerPid: process.pid,
-      },
-      wrapper: [],
-      memoryMb: null,
-      admissionId: admission.admissionId,
-      progressRoot: path.join(queuePolicy.stateRoot, 'run-progress'),
-      progressVisibility: queuePolicy.visibility,
-      project,
-      actor,
-      outOfTurn: admission.outOfTurn,
-      shortPlace: admission.shortPlace,
-      resourceLocks,
-      describe: (description) =>
-        writeRunDescription(queuePolicy.stateRoot, admission.admissionId, description),
-      release: () => admission.release(),
-    };
+    return askOnQueueNode(input, queuePolicy);
   }
   /* A node that cannot hold a run to its declared budget does not run it anyway. */
   if (envelope.status === 'refused')
@@ -327,20 +440,23 @@ async function askForNodeRunPlace(input: {
         : await resolveRunActor();
   const node = await readNodeRunPolicy(input.profileFile);
   const known = node === null ? undefined : await input.loadKnown?.(node);
+  const startsBeside =
+    shortRequest(known, input).short?.whyOrdinary === null ||
+    takesResourcePlace(known, input);
   const promised = promisedBudget(
-    input.outOfTurn ? null : known?.short,
+    startsBeside && known !== undefined ? known : null,
     envelope.budget,
     input.memoryMb,
   );
   try {
     admission = await nodeRunAdmission({
       label: input.label,
+      numbered: true,
       envelope,
       promised,
-      ...expectedOf(known, input.deliveries),
-      ...(known?.short && !input.outOfTurn
-        ? { short: shortRunByBudget(known.shortPlaces) }
-        : {}),
+      ...expectedOf(known, input),
+      ...shortRequest(known, input),
+      ...(input.onUnmeasured ? { onUnmeasured: input.onUnmeasured } : {}),
       ...(input.profileFile === undefined ? {} : { profileFile: input.profileFile }),
       ...(input.project === undefined ? {} : { project: input.project }),
       ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
@@ -362,7 +478,7 @@ async function askForNodeRunPlace(input: {
     }
     throw error;
   }
-  if (admission?.status === 'refused') return refusedPlace(admission);
+  if (admission?.status === 'refused') return refusedPlace(admission, input.nameOutside);
   const stateRoot = node?.stateRoot ?? null;
   let restoreStands: (options?: ReleaseMemoryPauseRestoreOptions) => Promise<void> =
     async () => {};
@@ -387,8 +503,10 @@ async function askForNodeRunPlace(input: {
         ...(input.signal ? { signal: input.signal } : {}),
         deps: {
           ...input.headroomDeps,
-          /* Nobody's stand is stopped for a run of two minutes: it waits for memory instead. */
-          ...(admission?.shortPlace ? { readMemory: () => null } : {}),
+          /* Nobody's stand is stopped for a run beside the ordinary places: it waits for memory instead. */
+          ...(admission?.shortPlace || admission?.resourcePlace
+            ? { readMemory: () => null }
+            : {}),
         },
       });
     } catch (error) {
@@ -436,6 +554,7 @@ async function askForNodeRunPlace(input: {
     actor,
     outOfTurn: admission?.outOfTurn ?? null,
     shortPlace: admission?.shortPlace ?? false,
+    resourcePlace: admission?.resourcePlace ?? false,
     ...(node === null
       ? {}
       : {
@@ -492,6 +611,8 @@ export async function takeNodeRunPlace(input: {
   cwd?: string | null;
   /** Typed workload kind declared by the run. */
   kind?: RunProgressKind | null;
+  /** It takes an ordinary place whatever its earlier runs were measured at (`devkit run --heavy`). */
+  heavy?: boolean;
   task?: RunTasks | null;
   /** Structured actor override; resolved once via `resolveActorAsync()` by default. */
   actor?: Actor | null;
@@ -518,6 +639,8 @@ export async function takeNodeRunPlace(input: {
   signal?: AbortSignal;
   /** Where the lines about the envelope, the place and the queue go; standard output by default. */
   report?: (line: string) => void;
+  /** The sleep of the command this process was started for, while it waits (`command-rest.ts`). */
+  rest?: CommandRest;
   /** What a test replaces: one ask of the node. */
   ask?: typeof askForNodeRunPlace;
   /** What a test replaces: standing in the node's line, which readers of the registry see. */
@@ -544,10 +667,14 @@ export async function takeNodeRunPlace(input: {
     stateRoot: string;
     policyDirectory: string;
   }) => {
-    known ??= knownRun({ label, project, command, stateRoot, policyDirectory });
+    const { kind = null, heavy = false } = input;
+    const node = { stateRoot, policyDirectory };
+    known ??= knownRun({ label, project, command, cwd, kind, heavy, ...node });
     return known;
   };
-  let plannedScope: { unit: string; manager: 'user' | 'system' } | undefined;
+  const { rest } = input;
+  const slept = rest?.resumed ?? null;
+  let plannedScope = slept?.state.scope ?? undefined;
   const said: RunDescription = {
     tasks: runTaskList(input.task),
     steps: input.steps ?? NO_RUN_STEPS,
@@ -555,16 +682,71 @@ export async function takeNodeRunPlace(input: {
   const { task } = firstAndMoreTasks(input.task);
   /* What was said of the run while it stood in the line, read as it leaves it. */
   const line: { said: RunDescription | null } = { said: null };
-  const waited = createWaitLog();
+  const waited = createWaitLog(Date.now, slept?.state.waits);
+  const nameOutside = createOutsideNames({ profileFile: input.profileFile });
+  const report = input.wait?.report ?? input.report ?? operatorLine;
+  const unmeasured = new Set<string>();
+  /* A wait asks every five seconds, and one line about it is enough. */
+  const onUnmeasured = (what: string, detail: string) => {
+    if (!unmeasured.has(what)) report(`→ ${detail}`);
+    unmeasured.add(what);
+  };
+  /* A run that starts by a word asks every time: nobody else can tell when its word lets it. */
+  const mayRest = rest !== undefined && input.outOfTurn === undefined;
+  const batches = createBatchAsker({
+    label,
+    project,
+    cwd,
+    outOfTurn: input.outOfTurn !== undefined,
+    profileFile: input.profileFile,
+    by: async () => batchSessionOf(await loadActorOnce(), Bun.env),
+    isShort: async (node) => isShort(await loadKnownOnce(node)),
+  });
+  let standing: (Awaited<ReturnType<typeof enterNodeRunQueue>> & object) | null = null;
+  const noting = (own: NonNullable<typeof standing>) => {
+    standing = own;
+    return {
+      ...own,
+      leave: async () => {
+        line.said = await own.leave();
+      },
+    };
+  };
   const place = await standInNodeLine<Exclude<PlaceAttempt, BusyAttempt>>({
+    ...(slept === null
+      ? {}
+      : { resumed: { ...slept.state, entry: noting(slept.entry) } }),
+    ...(mayRest
+      ? {
+          rest: async ({ waitId }, { seconds, extensionMs, waitedMs, saidMs }) => {
+            const lease = (await standing?.rest?.()) ?? null;
+            if (lease === null) return;
+            const scope = plannedScope ?? null;
+            const wait = { waitId, seconds, extensionMs, waitedMs, saidMs, scope };
+            await rest.sleep(
+              { ...wait, waits: waited.kept() },
+              lease,
+              report,
+              input.signal,
+            );
+          },
+        }
+      : {}),
     label: input.label,
     ...(input.wait ? { wait: input.wait } : {}),
     report: input.report ?? operatorLine,
     ...(input.signal ? { signal: input.signal } : {}),
     ask: async (waitId, lockWaitMs) => {
+      const batched = await batches.ask(waitId);
+      if (batched.status === 'refused') return batched;
+      if (batched.status === 'waits')
+        return {
+          ...busyPlace(batched.message, `run-batch-checks:${batched.batch.id}`),
+          behindRaised: true,
+        };
       const attempt = await (input.ask ?? askForNodeRunPlace)({
         label: input.label,
-        report: input.wait?.report ?? input.report ?? operatorLine,
+        report,
         ...(waitId === undefined ? {} : { waitId }),
         project,
         cwd,
@@ -574,6 +756,8 @@ export async function takeNodeRunPlace(input: {
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
         ...(input.deliveries ? { deliveries: input.deliveries } : {}),
         loadKnown: loadKnownOnce,
+        nameOutside,
+        onUnmeasured,
         ...(input.actor === undefined
           ? { loadActor: loadActorOnce }
           : { actor: input.actor }),
@@ -594,17 +778,28 @@ export async function takeNodeRunPlace(input: {
       return attempt;
     },
     enter: async (waitSeconds, lockWaitMs) => {
+      const repeatKey = repeatKeyOf({
+        actor: await loadActorOnce(),
+        label,
+        project,
+        cwd,
+        command,
+        needs: input.needs ?? [],
+        deliveries: input.deliveries ?? [],
+        environment: Bun.env,
+      });
       const entry = await (input.queue ?? enterNodeRunQueue)({
+        repeatKey,
         label: input.label,
         waitSeconds,
         project,
         cwd,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(task === null ? {} : { task }),
-        ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : {}),
+        ...(input.outOfTurn ? { outOfTurn: input.outOfTurn } : batches.goesFirst()),
         ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
         description: said,
-        ...expectedOf(await known, input.deliveries),
+        ...expectedOf(await known, input),
         ...(input.queue === undefined
           ? { actor: await loadActorOnce() }
           : input.actor === undefined
@@ -617,12 +812,11 @@ export async function takeNodeRunPlace(input: {
         ...(input.signal ? { signal: input.signal } : {}),
       });
       if (entry === null) return null;
-      return {
-        ...entry,
-        leave: async () => {
-          line.said = await entry.leave();
-        },
-      };
+      for (const { pid, waitingSince } of entry.replaced ?? [])
+        report(
+          `→ this command waited already (PID ${pid}, since ${waitingSince}): this run takes its place in the line, and that one ends`,
+        );
+      return noting(entry);
     },
     refuse: (last, waited) => ({
       status: 'refused',
@@ -633,7 +827,14 @@ export async function takeNodeRunPlace(input: {
     },
   });
   if (place.status !== 'granted') return place;
-  const { describe, ...granted } = { ...place, waited: waited.ended() };
+  const { describe, ...granted } = {
+    ...place,
+    waited: waited.ended(),
+    release: async (options?: ReleaseMemoryPauseRestoreOptions) => {
+      await place.release(options);
+      await batches.ended(report);
+    },
+  };
   const description = line.said ?? said;
   if (
     line.said !== null ||

@@ -1,4 +1,5 @@
 import { checkChangelogs } from './changelog-check.ts';
+import type { CheckMemory } from './check-memory.ts';
 import { type CliContext, describeFailure } from './cli-context.ts';
 import { printFindings } from './cli-scan.ts';
 import { inspectTypeScriptCoverage } from './typescript-coverage.ts';
@@ -30,10 +31,13 @@ export async function checkDeclaredSource(
 }
 
 /** No blocking finding of the semantic rules; the ones for review are printed. */
-export async function checkSemantics(inner: CliContext): Promise<number> {
+export async function checkSemantics(
+  inner: CliContext,
+  memory: CheckMemory | null,
+): Promise<number> {
   let verdict: Awaited<ReturnType<typeof evaluateQuality>>;
   try {
-    verdict = await evaluateQuality({ root: inner.cwd });
+    verdict = await evaluateQuality({ root: inner.cwd, memory });
   } catch (error) {
     inner.err(describeFailure(error));
     return 1;

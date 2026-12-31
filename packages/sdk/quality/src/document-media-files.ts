@@ -2,7 +2,6 @@ import type { Dirent } from 'node:fs';
 import { copyFile, mkdir, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { readBoundedRegularFile } from '../../src/bounded-file.ts';
-import { CodedError } from '../../src/coded-error.ts';
 import { fileSha256 } from '../../src/file-sha256.ts';
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import {
@@ -15,52 +14,29 @@ import {
   resolveDocumentMedia,
 } from './document-media/contract.ts';
 import {
-  type DocumentLink,
-  documentLinks,
   documentMediaMentions,
   documentMediaMoments,
-  isDocumentMediaMoment,
 } from './document-media/mentions.ts';
+import { DocumentMediaError } from './document-media-error.ts';
 import { mediaTimeProblem } from './document-media-length.ts';
 import { mediaBytesMatch } from './media-signature.ts';
 import { readPassportForCatalog } from './passport.ts';
 import { declaredLayout } from './passport-content.ts';
 import { PASSPORT_FILE } from './passport-schema.ts';
+import { passedOverFolders } from './repository-files.ts';
 import { resolveDocumentationRoots } from './repository-layout.ts';
 import { DEFAULT_DOCUMENTATION_ROOTS } from './repository-layout-schema.ts';
 
 const MAX_DOCUMENT_FILE_BYTES = 16 * 1024 * 1024;
 const MEDIA_SNIFF_BYTES = 64;
-const IGNORED_DIRECTORIES = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  '.next',
-  'vendor',
-  '.devkit',
-]);
-
-/** Refusal thrown when `devkit doc attach` or document media inspection receives invalid inputs. */
-export class DocumentMediaError extends CodedError<string> {
-  constructor(code: string, message: string) {
-    super(code, message);
-    this.name = 'DocumentMediaError';
-  }
-}
+/** Passed over by name, unless Git has files of the repository in it. */
+const IGNORED_DIRECTORIES = new Set(['dist', '.next', 'vendor', '.devkit']);
 
 /** One document media finding tied to a Markdown file and line number. */
 export interface DocumentMediaFileFinding {
   readonly file: string;
   readonly line: number;
   readonly src: string;
-  readonly message: string;
-}
-
-/** One broken or escaping local Markdown link finding tied to a file and line number. */
-export interface DocumentLinkFileFinding {
-  readonly file: string;
-  readonly line: number;
-  readonly target: string;
   readonly message: string;
 }
 
@@ -74,13 +50,6 @@ export interface DocumentMediaInspectionReport {
   readonly root: string;
   readonly checkedFiles: number;
   readonly findings: DocumentMediaFileFinding[];
-}
-
-/** Result of inspecting local Markdown links across files or documentation roots. */
-export interface DocumentLinksInspectionReport {
-  readonly root: string;
-  readonly checkedFiles: number;
-  readonly findings: DocumentLinkFileFinding[];
 }
 
 /** One file attached into `<docs>/assets/<doc-slug>/` by `attachDocumentMedia`. */
@@ -167,6 +136,7 @@ async function mediaFileProblem(
 async function collectMarkdownFiles(
   directory: string,
   collected: string[],
+  passedOver: (folder: string) => boolean,
 ): Promise<void> {
   let entries: Dirent[];
   try {
@@ -182,8 +152,8 @@ async function collectMarkdownFiles(
     if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORIES.has(entry.name)) continue;
-      await collectMarkdownFiles(fullPath, collected);
+      if (passedOver(fullPath)) continue;
+      await collectMarkdownFiles(fullPath, collected, passedOver);
     } else if (entry.isFile() && /\.mdx?$/i.test(entry.name)) {
       collected.push(fullPath);
     }
@@ -199,12 +169,13 @@ async function resolveDefaultMarkdownFiles(input: {
   const declaredDocs =
     input.documentationRoots ?? layout?.documentationRoots ?? DEFAULT_DOCUMENTATION_ROOTS;
   const resolved = await resolveDocumentationRoots(input.root, declaredDocs);
+  const passedOver = await passedOverFolders(input.root, IGNORED_DIRECTORIES);
   const files: string[] = [];
   for (const docRoot of resolved.roots) {
     const absolute = path.resolve(input.root, docRoot);
     const stat = await lstatOrNull(absolute);
     if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-    await collectMarkdownFiles(absolute, files);
+    await collectMarkdownFiles(absolute, files, passedOver);
   }
   return [...new Set(files)].sort();
 }
@@ -246,7 +217,11 @@ async function resolveMarkdownTargets(input: {
             })),
           );
         } else {
-          await collectMarkdownFiles(resolved, files);
+          await collectMarkdownFiles(
+            resolved,
+            files,
+            await passedOverFolders(root, IGNORED_DIRECTORIES),
+          );
         }
       }
     }
@@ -261,6 +236,20 @@ async function resolveMarkdownTargets(input: {
     );
   }
   return [...new Set(files)].sort();
+}
+
+/** The names of the Markdown files a repository keeps, in its documents and in every stage of its backlogs. */
+export async function documentNamesOf(root: string): Promise<ReadonlySet<string>> {
+  const passport = await readPassportForCatalog(root);
+  const layout = passport === null ? null : declaredLayout(passport);
+  const files = await resolveDefaultMarkdownFiles({ root });
+  const passedOver = await passedOverFolders(root, IGNORED_DIRECTORIES);
+  for (const backlog of layout?.backlogRoots ?? []) {
+    const absolute = path.resolve(root, backlog);
+    if ((await lstatOrNull(absolute))?.isDirectory() === true)
+      await collectMarkdownFiles(absolute, files, passedOver);
+  }
+  return new Set(files.map((file) => path.basename(file)));
 }
 
 /** The Markdown files of targets or documentation roots with their text; an empty one has none to read. */
@@ -308,11 +297,6 @@ export async function findDocumentRepositoryRoot(
 /** Format one document media finding as `file:line src — message`. */
 export function formatDocumentMediaFinding(finding: DocumentMediaFileFinding): string {
   return `${finding.file}:${finding.line} ${finding.src} — ${finding.message}`;
-}
-
-/** Format one local Markdown link finding as `file:line target — message`. */
-export function formatDocumentLinkFinding(finding: DocumentLinkFileFinding): string {
-  return `${finding.file}:${finding.line} ${finding.target} — ${finding.message}`;
 }
 
 /** What is wrong with the file of a reference and the moment in it; `null` for one not on this disk. */
@@ -373,90 +357,6 @@ export async function inspectDocumentMedia(input: {
           ? ref.message
           : await mediaProblem(root, ref, publicMedia);
       if (message !== null) findings.push({ file: docPath, line, src, message });
-    }
-  }
-
-  return {
-    root,
-    checkedFiles: files.length,
-    findings,
-  };
-}
-
-/** The links to local files that are not a moment of a video or a sound, which the media check owns. */
-function localLinkMentions(markdown: string): DocumentLink[] {
-  return documentLinks(markdown).filter(
-    ({ target }) =>
-      target !== '' &&
-      !target.startsWith('#') &&
-      !target.startsWith('//') &&
-      !/^[a-z][a-z0-9+.-]*:/i.test(target) &&
-      !isDocumentMediaMoment(target),
-  );
-}
-
-/** Inspect local relative Markdown links (`[label](target)`) inside files or documentation roots. */
-export async function inspectDocumentLinks(input: {
-  readonly root: string;
-  readonly targets?: readonly string[];
-  readonly documentationRoots?: readonly string[];
-}): Promise<DocumentLinksInspectionReport> {
-  const root = path.resolve(input.root);
-  const files = await resolveMarkdownTargets(input);
-  const findings: DocumentLinkFileFinding[] = [];
-
-  for (const file of files) {
-    const stat = await lstatOrNull(file);
-    if (stat === null || stat.isSymbolicLink() || !stat.isFile() || stat.size === 0) {
-      continue;
-    }
-    const content = await readBoundedRegularFile(file, MAX_DOCUMENT_FILE_BYTES);
-    const displayPath = toPosixRelative(root, file);
-    for (const mention of localLinkMentions(content)) {
-      const rawPath = mention.target.split('#')[0]?.split('?')[0] ?? '';
-      if (rawPath === '') continue;
-      let decoded: string;
-      try {
-        decoded = decodeURI(rawPath);
-      } catch {
-        // tolerates: malformed percent-encoding is surfaced as a structured link finding.
-        findings.push({
-          file: displayPath,
-          line: mention.line,
-          target: mention.target,
-          message: 'malformed percent-encoding in local link',
-        });
-        continue;
-      }
-      if (decoded.startsWith('/')) {
-        findings.push({
-          file: displayPath,
-          line: mention.line,
-          target: mention.target,
-          message: 'absolute path is not allowed; use a relative link',
-        });
-        continue;
-      }
-      const resolved = path.resolve(path.dirname(file), decoded);
-      const relToRoot = path.relative(root, resolved);
-      if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) {
-        findings.push({
-          file: displayPath,
-          line: mention.line,
-          target: mention.target,
-          message: 'local link escapes repository root',
-        });
-        continue;
-      }
-      const targetInfo = await lstatOrNull(resolved);
-      if (targetInfo === null) {
-        findings.push({
-          file: displayPath,
-          line: mention.line,
-          target: mention.target,
-          message: 'broken local link: target does not exist',
-        });
-      }
     }
   }
 

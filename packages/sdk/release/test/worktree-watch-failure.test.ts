@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
+import { until } from '../../../../test/fixtures/until.ts';
 import { createWorktreeObservationService } from '../src/node/worktree/observation-service.ts';
 import { observeWorktree } from '../src/node/worktree/observer.ts';
 import { createWorktreeGit } from '../src/node/worktree/read.ts';
@@ -238,18 +239,61 @@ test('new nested directories become observable without polling', async () => {
   const iterator = observer.frames[Symbol.asyncIterator]();
   try {
     await iterator.next();
-    const next = iterator.next();
+    const frameWithTheFile = async () => {
+      for (;;) {
+        const frame = await iterator.next();
+        if (frame.done) throw new Error('the observation ended without the file');
+        if (frame.value.changedPaths.includes('new/deep/file')) return;
+      }
+    };
     await mkdir(path.join(root, 'new/deep'), { recursive: true });
     await writeFile(path.join(root, 'new/deep/file'), 'first');
-    await next;
-    // One bounded event-driven rescan installs the child watches.
-    // sleeps: lets the bounded rescan install the child watches of the new directory.
-    await Bun.sleep(250);
-    const changed = iterator.next();
+    // The rescan that finds the directory watches it, then names what it holds.
+    await frameWithTheFile();
+    const changed = frameWithTheFile();
     await writeFile(path.join(root, 'new/deep/file'), 'second');
-    expect((await changed).value?.changedPaths).toContain('new/deep/file');
+    await changed;
   } finally {
     observer.close();
     await iterator.return?.();
+  }
+});
+
+test('a file written into a new directory before its watch stands is named', async () => {
+  const { root, git } = await repository();
+  await mkdir(path.join(root, 'known'));
+  await writeFile(path.join(root, 'known/file'), 'before the observation');
+  const events: string[] = [];
+  const named = Promise.withResolvers<void>();
+  let scans = 0;
+  const watcher = await watchWorktree({
+    root,
+    git: async (args, stdin) => {
+      if (args[0] === 'ls-files') {
+        scans += 1;
+        if (scans === 2)
+          await writeFile(path.join(root, 'new/file'), 'nobody watches yet');
+      }
+      const answer = await git(args, stdin);
+      if (args[0] === 'ls-files' && scans === 3) named.reject(new Error('never named'));
+      return answer;
+    },
+    signal: new AbortController().signal,
+    event: (relative) => {
+      events.push(relative);
+      if (relative === 'new/file') named.resolve();
+    },
+    failed: named.reject,
+  });
+  try {
+    expect(events).toEqual([]);
+    await mkdir(path.join(root, 'new'));
+    /* A second new directory asks for a third scan, which ends a wait the second one left without an answer. */
+    const later = until(() => scans >= 2).then(() => mkdir(path.join(root, 'later')));
+    await named.promise;
+    await later;
+    expect(events).not.toContain('known/file');
+  } finally {
+    await watcher.close();
   }
 });

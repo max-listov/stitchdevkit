@@ -16,6 +16,12 @@ import { accountabilityConsumer } from './fixtures/accountability-consumer.ts';
 const QUALITY_CLI = path.resolve(import.meta.dir, '../quality/src/semantic-cli.ts');
 const BIOME = path.resolve(import.meta.dir, '../../../node_modules/.bin/biome');
 const QUALITY = `bun ${QUALITY_CLI} check`;
+/**
+ * The same command for a script of the project. The check reads `package.json`, and refuses the home folder this
+ * checkout may lie in, so the manifest names a link inside the project.
+ */
+const QUALITY_LINK = 'node_modules/quality-cli.ts';
+const QUALITY_SCRIPT = `bun ${QUALITY_LINK} check`;
 
 const PASSPORT = `${JSON.stringify({
   schemaVersion: 1,
@@ -115,6 +121,7 @@ async function gateConsumer(input: {
     biome: true,
     passport: input.rootPassport ?? ROOT_PASSPORT,
   });
+  await symlink(QUALITY_CLI, path.join(value.root, QUALITY_LINK));
   const app = path.join(value.root, 'packages/app');
   await qualityProject(app);
   await writeFile(
@@ -196,13 +203,13 @@ describe('the gate run witnesses Quality at the consumer root', () => {
     {
       name: 'a root script',
       commands: ['bun run quality:check'],
-      scripts: { 'quality:check': QUALITY },
+      scripts: { 'quality:check': QUALITY_SCRIPT },
     },
     {
       name: 'a workspace dispatch whose script returns to the root, after another command',
       commands: ['bun run first', "bun --filter '*' root-quality"],
       scripts: { first: 'echo first' },
-      workspaceScripts: { 'root-quality': `cd ../.. && ${QUALITY}` },
+      workspaceScripts: { 'root-quality': `cd ../.. && ${QUALITY_SCRIPT}` },
     },
     {
       name: 'a sequence, a redirect and an assignment that no script parser reads',
@@ -223,7 +230,7 @@ describe('the gate run witnesses Quality at the consumer root', () => {
   test('Quality that passes only inside a workspace is not the root Quality', async () => {
     const value = await gateConsumer({
       commands: ["bun --filter '*' check"],
-      workspaceScripts: { check: QUALITY },
+      workspaceScripts: { check: `bun ../../${QUALITY_LINK} check` },
     });
     await verifySelf({ root: value.root, publicKeyPem: value.publicKeyPem });
     expect(await witnessOf(value)).toEqual({ witnessed: false });

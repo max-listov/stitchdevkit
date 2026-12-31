@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { z } from 'zod';
 import { readBoundedRegularBytes, readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { sha256Hex } from './canonical-json.ts';
@@ -40,6 +39,8 @@ import {
   previewManifests,
   strayCopiesOf,
 } from './package-preview-pins.ts';
+import { writeProjectFile } from './project-file.ts';
+import { withSharedUmask } from './shared-umask.ts';
 
 /**
  * A preview of any family package (including `stitchdevkit` itself): the archive of its working
@@ -113,7 +114,7 @@ export async function setDeclaredSpec(
   if (!declared)
     throw new Error(`package-preview-manifest-invalid: ${file} does not declare ${name}`);
   const group = { ...JsonObjectSchema.parse(parsed[declared.section]), [name]: spec };
-  await writeFileAtomic(
+  await writeProjectFile(
     file,
     updateManifestDependencySpec({
       text,
@@ -169,7 +170,9 @@ export async function installPreviewedConsumer(
     const cwd = ordered[index];
     if (cwd === undefined) continue;
     try {
-      await runPreviewCommand(['bun', 'install'], cwd, `bun install (${cwd})`);
+      await withSharedUmask(() =>
+        runPreviewCommand(['bun', 'install'], cwd, `bun install (${cwd})`),
+      );
     } catch (error) {
       if (index === 0) throw error;
       const message = error instanceof Error ? error.message : String(error);

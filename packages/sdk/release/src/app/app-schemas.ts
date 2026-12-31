@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AbsolutePathSchema } from '../../../src/absolute-path.ts';
-import { ReleasePublicSummarySourceSchema } from '../../../src/release-transition.ts';
+import { ReleasePublicSummarySourceSchema } from '../../../src/release-public-summary-source.ts';
 import { Sha256HexSchema } from '../../../src/wire-primitives.ts';
 import {
   addSquashedVerdictOverlapIssues,

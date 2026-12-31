@@ -5,9 +5,12 @@ import { RuntimeResourceBudgetSchema } from '../../contract/runtime-manifest.ts'
 import { PortRangeSchema } from '../../deployment/reservation-contract.ts';
 import { DevStandHostDefaultsSchema } from '../../dev-stand/host-defaults-contract.ts';
 import { DevStandRecoverablePathsSchema } from '../../dev-stand/lifecycle-contract.ts';
+import { ReleaseLifecycleTopicSchema } from '../../release/lifecycle-topic.ts';
 import { RunBudgetSchema, RunSliceSchema } from '../../run/envelope-contract.ts';
 import { ResourceLocksSettingSchema } from '../../run/run-needs.ts';
 import { TrafficSwitchNodePolicySchema } from '../../traffic-switch/node-layout.ts';
+import { WorkBackupSettingSchema } from '../../work-backup/contract.ts';
+import { ReleaseNodeIdSchema } from '../identity.ts';
 
 /*
  * The value of every setting of a node, by the name it has in `settings.json`.
@@ -134,6 +137,10 @@ const count = z.number().int().positive();
 export const NODE_SETTING_SCHEMAS = {
   places: count.optional(),
   'short-places': z.number().int().min(0).max(8),
+  'short-place-cores': z.number().min(0).max(1_024),
+  'load-limit': z.number().min(0).max(100),
+  'swap-limit': z.number().min(0).max(1_024),
+  'run-memory-limit': z.number().min(0).max(4_096),
   'delivery-wait-limit': z.number().int().min(1).max(1_440),
   'run-budget': RunBudgetSchema.optional(),
   'run-slice': RunSliceSchema.optional(),
@@ -172,6 +179,13 @@ export const NODE_SETTING_SCHEMAS = {
   'app-ports': PortRangeSchema.optional(),
   'web-server': WebServerAccountSchema.optional(),
   'site-zones': z.array(SiteZoneSchema).max(64),
+  'take-releases-from': z
+    .record(ReleaseNodeIdSchema, ReleaseLifecycleTopicSchema)
+    .refine((nodes) => Object.keys(nodes).length <= 64, 'at most 64 machines'),
+  'work-backup': WorkBackupSettingSchema.optional(),
+  'work-backup-leave-out': z
+    .record(z.string().min(1).max(200), ReasonSchema)
+    .refine((folders) => Object.keys(folders).length <= 200, 'at most 200 folders'),
   'traffic-switch': TrafficSwitchNodePolicySchema.optional(),
 } satisfies Record<string, z.ZodType>;
 

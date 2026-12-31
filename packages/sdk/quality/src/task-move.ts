@@ -5,7 +5,9 @@ import { writeFileExactMode } from '../../src/exact-mode-file.ts';
 import { isMissing, lstatOrNull } from '../../src/fs-presence.ts';
 import type { BacklogFinding } from './backlog-contract-schema.ts';
 import type { BacklogStage } from './backlog-reference.ts';
-import { inspectTaskStatement } from './backlog-task-statement.ts';
+import { withOrderedHeader } from './document-header-order.ts';
+import { numberFor } from './document-id.ts';
+import { DOCUMENT_ID_FIELD } from './document-id-schema.ts';
 import { publishDocument, withDocumentLock } from './document-lock.ts';
 import { withParticipantRow } from './document-participants.ts';
 import { documentPassportAt } from './document-passport.ts';
@@ -15,11 +17,7 @@ import {
   resolveDocumentStampZone,
   type StampEnvironment,
 } from './document-stamp-zone.ts';
-import {
-  type DocumentVocabulary,
-  declaredVocabulary,
-  writtenLabel,
-} from './document-vocabulary.ts';
+import { type DocumentVocabulary, declaredVocabulary } from './document-vocabulary.ts';
 import { type KeptLiveNumbers, withLiveNumbersKept } from './live-numbers.ts';
 import { sessionKeyOf } from './participant-identity.ts';
 import { inspectDocumentBody } from './task-body-document.ts';
@@ -30,14 +28,17 @@ import { type AskedCheck, checksWith, documentSecond } from './task-check-write.
 import { type TaskExecutor, taskExecutor } from './task-executor.ts';
 import { openWork, TaskNotFinishedError } from './task-open-work.ts';
 import { inspectOwnerWitness } from './task-owner-witness.ts';
+import { inspectRequiredSections } from './task-sections.ts';
 import type { TaskSigner } from './task-signer.ts';
 import {
   type NamedTaskItem,
   namedTaskItems,
   type TaskTick,
+  taskItemOf,
   withChecks,
   withHeaderField,
   withHeaderOrder,
+  withMovedItems,
   withTicks,
   withWaits,
 } from './task-text.ts';
@@ -52,11 +53,21 @@ export type TaskChange =
       readonly waits: readonly TaskWaitingOn[];
       readonly after: readonly string[];
     }
-  | { readonly kind: 'done' }
+  | {
+      readonly kind: 'done';
+      /** Open items that go on in another task: written as moved there, without a tick. */
+      readonly moved?: { readonly items: readonly string[]; readonly to: string };
+    }
   | { readonly kind: 'freeze'; readonly reason: string; readonly until: string }
   | { readonly kind: 'tick'; readonly ticks: readonly TaskTick[] }
   /** The code is written and waits for a run. */
   | ({ readonly kind: 'check' } & AskedCheck)
+  /** Lines of the body of an open task; `written` is told the text before and after, and nothing when it stays. */
+  | {
+      readonly kind: 'rewrite';
+      readonly text: (source: string, vocabulary: DocumentVocabulary) => string;
+      readonly written?: (before: string, after: string) => void;
+    }
   /** What the runs answered, as `task-check-result.ts` reads it from the text under the lock. */
   | { readonly kind: 'settle'; readonly settle: SettleChecks };
 
@@ -74,6 +85,8 @@ export interface TaskChanged {
   readonly at: string;
   /** The waits a task taken into work no longer has. */
   readonly dropped: readonly TaskWaitingOn[];
+  /** The items it closed, by the names `devkit task show` gives them. */
+  readonly ticked: readonly string[];
   /** What closing did with the live numbers of the task; `null` when it has none or is not closed. */
   readonly numbers: KeptLiveNumbers | null;
 }
@@ -86,12 +99,15 @@ const STAGE_OF = {
 } as const satisfies Partial<Record<TaskChange['kind'], BacklogStage>>;
 
 const movesTo = (change: TaskChange): BacklogStage | null =>
-  change.kind === 'tick' || change.kind === 'check' || change.kind === 'settle'
+  change.kind === 'tick' ||
+  change.kind === 'check' ||
+  change.kind === 'settle' ||
+  change.kind === 'rewrite'
     ? null
     : STAGE_OF[change.kind];
 
 /** The lines of a finding are those of the text that was not written, so each names its item instead. */
-const refusal = (findings: readonly BacklogFinding[], what: string): string =>
+export const refusal = (findings: readonly BacklogFinding[], what: string): string =>
   [
     what,
     ...findings.map(({ token, reason, hint }) => `  ${reason} «${token}» — ${hint}`),
@@ -130,7 +146,7 @@ function headerEdit(
   };
   const stage = movesTo(change);
   if (stage !== null) set('status', stage);
-  if (change.kind === 'done') next = withChecks(next, [], order);
+  if (change.kind === 'done') next = withWaits(withChecks(next, [], order), [], order);
   if (change.kind === 'take') {
     next = withWaits(next, [], order);
     if (card.stage === 'icebox')
@@ -244,9 +260,27 @@ export async function changeTask(
 
     const now = writer.now ?? new Date();
     let next = source;
-    if (change.kind === 'tick')
+    const ticked: string[] = [];
+    if (change.kind === 'tick') {
       next = withTicks(next, change.ticks, vocabularyOf(vocabulary));
+      const items = namedTaskItems(source, vocabularyOf(vocabulary));
+      for (const { item } of change.ticks) ticked.push(taskItemOf(items, item).id);
+    }
+    if (change.kind === 'done' && change.moved !== undefined)
+      next = withMovedItems(next, change.moved, vocabularyOf(vocabulary));
+    if (change.kind === 'tick' && card.checkedBy.length > 0)
+      next = withChecks(
+        next,
+        readTaskCard({ file: card.file, text: next, vocabulary }).checkedBy,
+        order,
+      );
     next = headerEdit(next, change, card, order);
+    /* A task from before the numbers gets one as it is next moved; the check names one that is wrong. */
+    const number =
+      movesTo(change) !== null && card.id === null
+        ? await numberFor(root, path.relative(root, file))
+        : null;
+    if (number !== null) next = withHeaderField(next, DOCUMENT_ID_FIELD, number, order);
     const { source: worded, kept: numbers } =
       change.kind === 'done'
         ? await withLiveNumbersKept(next, writer.environment)
@@ -271,12 +305,24 @@ export async function changeTask(
         ),
         order,
       );
-    if (change.kind === 'settle') {
+    if (change.kind === 'settle' || change.kind === 'rewrite') {
       const words = vocabularyOf(vocabulary);
-      const settled = change.settle(card, namedTaskItems(source, words));
-      next = withChecks(withTicks(next, settled.ticks, words), settled.checks, order);
+      if (change.kind === 'rewrite') next = change.text(next, words);
+      else {
+        const settled = change.settle(card, namedTaskItems(source, words));
+        next = withChecks(withTicks(next, settled.ticks, words), settled.checks, order);
+      }
       if (next === source)
-        return { file, from, stage, title: card.title, at, dropped: [], numbers: null };
+        return {
+          file,
+          from,
+          stage,
+          title: card.title,
+          at,
+          dropped: [],
+          ticked: [],
+          numbers: null,
+        };
     }
     const role = signer === null ? null : rowFor(change, card, mine);
     if (role !== null && signer !== null)
@@ -291,7 +337,24 @@ export async function changeTask(
       fieldOrder: order,
     });
     if (movesTo(change) !== null) next = withHeaderOrder(next, order);
+    next = withOrderedHeader(next) ?? next;
     assertTaskWaitingOnDocument(next, file);
+    /* A task is taken with what the repository requires of it, and is not closed to be rid of the question. */
+    if ((change.kind === 'take' || change.kind === 'done') && vocabulary !== null) {
+      const about = inspectRequiredSections(card.file, next, {
+        required: governing.passport.rules?.requiredSections,
+        vocabulary,
+        stage: change.kind === 'take' ? stage : from,
+      });
+      if (about.length > 0 && change.kind === 'take')
+        throw new Error(
+          refusal(about, `task-not-taken: ${card.name}, nothing was changed`),
+        );
+      if (about.length > 0)
+        throw new TaskNotFinishedError(
+          refusal(about, `task-not-finished: ${card.name}, nothing was changed`),
+        );
+    }
     if (change.kind === 'hold' && vocabulary !== null) {
       const names = await ownerNames(writer.environment);
       const about = inspectOwnerWitness(card.file, next, vocabulary, names);
@@ -300,7 +363,7 @@ export async function changeTask(
           refusal(about, `task-not-held: ${card.name}, nothing was changed`),
         );
     }
-    if (change.kind === 'done' || change.kind === 'tick' || change.kind === 'settle') {
+    if (['done', 'tick', 'settle', 'rewrite'].includes(change.kind)) {
       const findings = await inspectDocumentBody({
         root,
         file: path.relative(root, target),
@@ -335,13 +398,15 @@ export async function changeTask(
       },
       stage === from ? undefined : target,
     );
+    if (change.kind === 'rewrite') change.written?.(source, next);
     return {
       file: target,
       from,
       stage,
       title: card.title,
       at,
-      dropped: change.kind === 'take' ? card.waitingOn : [],
+      dropped: change.kind === 'take' || change.kind === 'done' ? card.waitingOn : [],
+      ticked,
       numbers,
     };
   });
@@ -361,129 +426,12 @@ function newFindings(
 export const VOCABULARY_UNDECLARED =
   'vocabulary-undeclared: rules.vocabulary of .passport.json says in what words the plan and the acceptance are written';
 
-function vocabularyOf(vocabulary: DocumentVocabulary | null): DocumentVocabulary {
+export function vocabularyOf(vocabulary: DocumentVocabulary | null): DocumentVocabulary {
   if (vocabulary === null) throw new Error(VOCABULARY_UNDECLARED);
   return vocabulary;
 }
 
-async function makeStage(directory: string): Promise<void> {
+export async function makeStage(directory: string): Promise<void> {
   const like = await stat(path.dirname(directory));
   await mkdirExactMode(directory, { mode: like.mode & 0o777, recursive: true });
-}
-
-export interface NewTask {
-  /** The backlog the task goes to: a directory that holds stages. */
-  readonly backlog: string;
-  /** Words of the file name after its date. */
-  readonly slug: string;
-  readonly title: string;
-  readonly description: string;
-  readonly category: string;
-  readonly priority: string;
-  readonly requestedBy: string | undefined;
-  /** The text under the title; without it the sections stand empty. */
-  readonly text: string | undefined;
-}
-
-function newTaskSource(
-  task: NewTask,
-  vocabulary: DocumentVocabulary,
-  order: readonly string[],
-) {
-  let source = '---\n---\n';
-  for (const [field, value] of [
-    ['title', task.title],
-    ['description', task.description],
-    ['status', 'inbox'],
-    ['requested-by', task.requestedBy ?? null],
-    ['category', task.category],
-    ['priority', task.priority],
-  ] as const)
-    source = withHeaderField(source, field, value, order);
-  const text =
-    task.text?.trim() ??
-    (['origin', 'plan', 'acceptance'] as const)
-      .map((section) => `## ${writtenLabel(vocabulary, section)}`)
-      .join('\n\n');
-  return `${source}\n${text.startsWith('# ') ? '' : `# ${task.title}\n\n`}${text}\n`;
-}
-
-/** Writes a new task into `inbox`, dated and signed; a refused one leaves no file. */
-export async function createTask(
-  task: NewTask,
-  writer: TaskWriter,
-): Promise<TaskChanged> {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task.slug))
-    throw new Error(
-      `task-name-invalid: ${task.slug}; use small latin letters, digits and hyphens`,
-    );
-  const governing = await documentPassportAt(path.join(task.backlog, 'inbox'));
-  if (governing === null)
-    throw new Error(`task-passport-required: no .passport.json above ${task.backlog}`);
-  const root = governing.directory;
-  const order = headerOrderOf(governing);
-  const zone = await resolveDocumentStampZone({
-    file: path.join(task.backlog, 'inbox', `${task.slug}.md`),
-    governing,
-    environment: writer.environment,
-  });
-  const now = writer.now ?? new Date();
-  const at = documentStamp(now, zone.zone);
-  const day = at.slice(0, 10);
-  const name = /^\d{4}-\d{2}-\d{2}-/.test(task.slug)
-    ? `${task.slug}.md`
-    : `${day}-${task.slug}.md`;
-  const file = path.join(task.backlog, 'inbox', name);
-  await makeStage(path.dirname(file));
-  return withDocumentLock(file, async (lock) => {
-    if ((await lstatOrNull(file)) !== null)
-      throw new Error(`task-exists: ${path.relative(root, file)} is already there`);
-    const vocabulary = vocabularyOf(
-      declaredVocabulary(governing.passport.rules?.vocabulary),
-    );
-    const signed = await withParticipantRow(
-      { real: file, source: newTaskSource(task, vocabulary, order) },
-      { ...writer, now, stage: 'inbox', fields: { role: 'authored', ...writer.signer } },
-    );
-    const source = stampFrontmatter({
-      source: signed.source,
-      fields: ['created', 'updated'],
-      stamp: at,
-      fieldOrder: order,
-    });
-    const relative = path.relative(root, file);
-    const card = readTaskCard({ file: relative, text: source, vocabulary });
-    const unread = [
-      card.categoryError,
-      card.priorityError,
-      ...card.errors.map(({ message }) => message),
-    ];
-    const said = unread.filter((message) => message !== null);
-    if (said.length > 0) throw new Error(`task-header-invalid: ${said.join('; ')}`);
-    const findings = [
-      ...inspectTaskStatement(relative, source),
-      ...inspectOwnerWitness(
-        relative,
-        source,
-        vocabulary,
-        await ownerNames(writer.environment),
-      ),
-      ...(await inspectDocumentBody({ root, file: relative, markdown: source })),
-    ];
-    if (findings.length > 0)
-      throw new Error(refusal(findings, `task-not-created: ${name}`));
-    await publishDocument(file, await stat(path.dirname(file)), async (staged) => {
-      await writeFileExactMode(staged, source, { mode: 0o644, flag: 'wx' });
-      await lock.assertHeld();
-    });
-    return {
-      file,
-      from: 'inbox',
-      stage: 'inbox',
-      title: card.title,
-      at,
-      dropped: [],
-      numbers: null,
-    };
-  });
 }

@@ -164,6 +164,7 @@ describe('internal Bun spawns strip inherited BUN_INSPECT* variables', () => {
           version: '1.0.0',
           sha: '0123456789abcdef0123456789abcdef01234567',
           stages: ['publish'],
+          publishStage: 'publish',
           ciUrl: null,
           releaseUrl: null,
         },

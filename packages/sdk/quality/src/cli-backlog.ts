@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { readTextOrNull } from '../../src/fs-presence.ts';
+import { writeProjectFile } from '../../src/project-file.ts';
 import { inspectBacklogContract } from './backlog-contract.ts';
 import { describeBacklogContract } from './backlog-contract-report.ts';
 import {
@@ -26,7 +26,7 @@ async function removeSuiteCopies(root: string): Promise<string[]> {
   const file = path.join(root, PASSPORT_FILE);
   const copies = withoutSuiteCopies((await readTextOrNull(file)) ?? '');
   if (copies === null) return [];
-  await writeFileAtomic(file, copies.text);
+  await writeProjectFile(file, copies.text);
   return copies.removed;
 }
 

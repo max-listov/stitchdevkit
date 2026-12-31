@@ -6,6 +6,8 @@ export {
 } from './node/observation/descriptor.ts';
 export {
   createNodeObservationWireDelivery,
+  followHostAppsLogs,
+  type HostAppsLogStream,
   type NodeWorktreeObservation,
   observeNodeWorktree,
 } from './node/observation/wire-client.ts';

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import path from 'node:path';
-import { createServiceIngress } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { writeFileExactMode } from 'stitchdevkit';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { installHostApps } from '../src/host-apps/install.ts';
@@ -78,6 +78,7 @@ describe('a node that declares its own service', () => {
        * so any caller that forgot it published a door that exists on one platform.
        */
       socketPath: '/run/stitchdevkit/node-observation.sock',
+      nodeId: 'reader-two',
       callers: ['reader-one', 'reader-two'],
     });
     expect(declaration).toEqual({
@@ -86,14 +87,28 @@ describe('a node that declares its own service', () => {
         descriptorPath: '/usr/local/lib/stitchdevkit/services/x.descriptor.json',
         socketPath: '/run/stitchdevkit/node-observation.sock',
         endpointPath: '/v1/node-observation',
-        maxInflight: 16,
+        maxInflight: 32,
         limits: { requestBytes: 65_536, responseBytes: 1_048_576, timeoutMs: 30_000 },
+        streamLimits: { responseBytes: 268_435_456, lifetimeMs: 600_000 },
       },
       callers: [
         { caller: 'reader-one', scope: { kind: 'service-read' } },
         { caller: 'reader-two', scope: { kind: 'service-read' } },
       ],
     });
+  });
+
+  test('lets the node read itself without being named, once, and only under a wire name', () => {
+    const callers = (nodeId: string, named: string[]) =>
+      nodeObservationDeclaration({
+        descriptorPath: '/services/x.descriptor.json',
+        socketPath: '/run/stitchdevkit/node-observation.sock',
+        nodeId,
+        callers: named,
+      }).callers?.map(({ caller }) => caller);
+    expect(callers('node-gamma', ['reader-one'])).toEqual(['reader-one', 'node-gamma']);
+    expect(callers('reader-one', ['reader-one'])).toEqual(['reader-one']);
+    expect(callers('Node_Gamma', ['reader-one'])).toEqual(['reader-one']);
   });
 
   test('the service name is inside one namespace prefix', () => {
@@ -381,6 +396,7 @@ describe('a node that declares its own service', () => {
       nodeObservationDeclaration({
         descriptorPath: nodeObservationDescriptorFileIn(serviceRootOf(targetRoot)),
         socketPath: path.join(targetRoot, 'run/stitchdevkit/wire/node-observation.sock'),
+        nodeId: 'node-gamma',
         callers: ['reader-one'],
       }),
     );
@@ -388,7 +404,7 @@ describe('a node that declares its own service', () => {
       service: 'stitchdevkit.node-observation',
       path: declarationPath,
       sha256: createHash('sha256').update(body).digest('hex'),
-      callers: 1,
+      callers: 2,
       nodeConfigFile: configFile,
       listing: 'listed',
     });
@@ -487,7 +503,7 @@ describe('a node that declares its own service', () => {
     expect(JSON.parse(checked[0] ?? '{}')).toMatchObject({
       status: 'would-publish',
       service: 'stitchdevkit.node-observation',
-      callers: 1,
+      callers: 2,
     });
     /* `--check` answers and writes nothing. */
     expect(JSON.parse(await readFile(configFile, 'utf8')).services).toBeUndefined();

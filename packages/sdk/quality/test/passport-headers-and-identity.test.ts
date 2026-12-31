@@ -37,21 +37,21 @@ describe('the header order is the suite order, and a repository only adds to it'
     return parsed.data;
   };
 
-  test('with nothing declared the order is the suite order, voices closing provenance', () => {
+  test('with nothing declared the order is the suite order, the number of the document on its last line', () => {
     const order = declaredLayout(settled({})).fieldOrder;
     expect(order).toEqual([...DEFAULT_FIELD_ORDER]);
-    expect(order.slice(-4)).toEqual(['workItemId', 'handoffId', 'origin', 'voices']);
+    expect(order.slice(-4)).toEqual(['handoffId', 'origin', 'voices', 'id']);
     expect(headerOrder(undefined)).toEqual(order);
   });
 
-  test('a field of its own is one entry with its reason, and follows the suite order', () => {
+  test('a field of its own is one entry with its reason, and stands between the suite order and the number', () => {
     const declaration = settled({
       headerFields: [
         { field: 'feedback', reason: 'ids of the reports this task closes' },
         { field: 'target', reason: 'the live project an operation acts on' },
       ],
     });
-    const expected = [...DEFAULT_FIELD_ORDER, 'feedback', 'target'];
+    const expected = [...DEFAULT_FIELD_ORDER.slice(0, -1), 'feedback', 'target', 'id'];
     expect(declaredLayout(declaration).fieldOrder).toEqual(expected);
     expect(backlogSettingsFromPassport(declaration).fieldOrder).toEqual(expected);
   });
@@ -89,14 +89,18 @@ describe('the header order is the suite order, and a repository only adds to it'
         `rules.headerFields.0.field: ${field} is refused in every task header: it ${REFUSED_HEADER_FIELDS[field]}`,
       ]);
     }
-    expect(Object.keys(REFUSED_HEADER_FIELDS).sort()).toEqual(['responsible', 'type']);
+    expect(Object.keys(REFUSED_HEADER_FIELDS).sort()).toEqual([
+      'responsible',
+      'reviews',
+      'type',
+    ]);
   });
 
   /* The copy that added three, lost a field the suite gained later, and pinned it with a reason. */
   const copyAddingThree = {
     values: [
       ...DEFAULT_FIELD_ORDER.filter(
-        (field) => field !== 'footprint' && field !== 'voices',
+        (field) => !['footprint', 'voices', 'id'].includes(field),
       ),
       'target',
       'feedback',
@@ -115,7 +119,7 @@ describe('the header order is the suite order, and a repository only adds to it'
     const three = messages({ fieldOrder: copyAddingThree });
     expect(three).toHaveLength(1);
     expect(three[0]).toContain('move target, feedback into rules.headerFields');
-    expect(three[0]).toContain('footprint is back in the order once the key goes');
+    expect(three[0]).toContain('footprint, id are back in the order once the key goes');
     expect(three[0]).toContain('devkit quality backlog --write');
     expect(three[0]).not.toContain('differs from the suite order');
 
@@ -214,9 +218,10 @@ describe('the header order is the suite order, and a repository only adds to it'
       root: '/catalog',
     });
     expect(declaredLayout(declaration).fieldOrder).toEqual([
-      ...DEFAULT_FIELD_ORDER,
+      ...DEFAULT_FIELD_ORDER.slice(0, -1),
       'blocked-by',
       'feedback',
+      'id',
     ]);
     expect(withRules({ headerFields: [{ field: 'voices', reason: 'x' }] }).success).toBe(
       false,

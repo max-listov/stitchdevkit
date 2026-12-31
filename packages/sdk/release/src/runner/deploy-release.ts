@@ -28,6 +28,7 @@ import {
   ReleaseCommandResultSchema,
 } from '../release/result-schema.ts';
 import { ReleaseInvocationFailure } from '../transports/invocation-failure.ts';
+import { keepLaunchedRelease } from '../transports/launched-release.ts';
 import { createReleaseMirror } from '../transports/mirror.ts';
 import { writeMirrorIntent } from '../transports/mirror-intent.ts';
 import { runMirrorSync } from '../transports/mirror-sync.ts';
@@ -86,6 +87,18 @@ export async function executeDeployRelease(
     transport: request.mode,
     eventsFile: progress.file,
   });
+  const startedAt = new Date();
+  /* This machine keeps the release too, under its number, whatever becomes of the way to its node. */
+  const launched = keepLaunchedRelease({
+    config,
+    mode: request.mode,
+    command: request.rollbackSha ? 'rollback' : 'deploy',
+    invocationId,
+    sha: async () => request.rollbackSha ?? (await currentHead(config.projectRoot)),
+    actor,
+    startedAt,
+    progress,
+  });
   const journal = operatorOutcomeJournal({ config, mode: request.mode });
   /* What an earlier release from this checkout could not tell its journal goes first, in order. */
   await journal.catchUp();
@@ -119,9 +132,10 @@ export async function executeDeployRelease(
       } else await Bun.write(request.resultFile, body);
     }
     if (recorded.status === 'succeeded') await journal.catchUp();
+    /* Last, when the node has been told a refusal it never saw: it answers for that one as well. */
+    await launched.finish(recorded, cause);
     return recorded;
   };
-  const startedAt = new Date();
   let deploymentRequest = { ...request, actor };
   try {
     if (!request.rollbackSha) {
@@ -251,6 +265,7 @@ export async function executeDeployRelease(
     if (error instanceof RollbackOutcomeUnavailable) {
       process.exitCode = 1;
       console.error(error.message);
+      await launched.finish(null, error);
       return null;
     }
     mirrorOutcome = await mirror.finish(null, error);

@@ -5,6 +5,7 @@ import { orNullWhenAbsent } from '../../../../src/fs-presence.ts';
 import { RuntimeIdSchema } from '../../contract/runtime-owner.ts';
 import { RuntimeLogSliceSchema } from '../owner/owner-outcomes.ts';
 import { redactRuntimeText } from '../target/endpoints.ts';
+import { pageOfFile } from './file-page.ts';
 
 export async function readRuntimeLog(input: {
   stateRoot: string;
@@ -42,21 +43,22 @@ export async function readRuntimeLog(input: {
   } finally {
     await handle.close();
   }
-  const text = buffer.toString('utf8');
-  const rawLines = text.split(/\r?\n/);
-  const selected = rawLines.filter((line) => line.length > 0).slice(0, input.maxLines);
-  const lines = selected.map((line) => redactRuntimeText(line, input.secrets ?? []));
-  const consumed = selected.reduce(
-    (bytes, line) => bytes + Buffer.byteLength(line) + 1,
-    0,
-  );
+  const page = pageOfFile({
+    bytes: buffer,
+    full: length === input.maxBytes,
+    inside: false,
+    keep: 'first',
+    maxLines: input.maxLines,
+    secrets: input.secrets ?? [],
+    ended: true,
+  });
   return RuntimeLogSliceSchema.parse({
     schema: 'runtime-log-slice/v1',
     status: 'ok',
     operationId,
     actionId,
-    lines,
-    cursor: `b:${Math.min(offset + consumed, offset + length)}`,
-    byteLength: Math.min(consumed, length),
+    lines: page.lines.map((line) => redactRuntimeText(line, input.secrets ?? [])),
+    cursor: `b:${offset + page.end}`,
+    byteLength: page.end,
   });
 }

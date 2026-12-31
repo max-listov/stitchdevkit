@@ -237,3 +237,19 @@ export function describeMachineProjects(
     declaration: projectsFolderFile(),
   });
 }
+
+/**
+ * The checkouts of this machine by the repository they are of, `owner/repository`. Empty on a machine whose folder of
+ * repositories nobody named and nothing leads to.
+ */
+export async function repositoriesOfMachine(
+  near: readonly string[],
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const machine = await describeMachineProjects({ near });
+  const checkouts = new Map<string, string[]>();
+  if (machine.status === 'unknown') return checkouts;
+  for (const { dir, repository } of machine.projects.flatMap((one) => one.checkouts))
+    if (repository !== null)
+      checkouts.set(repository, [...(checkouts.get(repository) ?? []), dir]);
+  return checkouts;
+}

@@ -19,10 +19,10 @@ import {
 } from '../src/deployment/candidate.ts';
 import { prepareProductReleaseVersion } from '../src/product/product-version-preparation.ts';
 import { deployProject } from '../src/runner/auto-deploy.ts';
+import { deployUsage } from '../src/transports/deploy-usage.ts';
 import {
   DeployRequestSchema,
   deployPlanIntentArgument,
-  deployUsage,
 } from '../src/transports/schemas.ts';
 import { attestGate, declareGate } from './fixtures/attested-gate.ts';
 import { configureCalendarCandidateFixture } from './fixtures/calendar-candidate.ts';

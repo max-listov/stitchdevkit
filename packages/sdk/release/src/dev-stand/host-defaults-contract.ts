@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isForbiddenShellExecutable } from './contract.ts';
+import { isForbiddenShellExecutable } from './shell-executable.ts';
 
 const POSIX_IDENTITY_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 

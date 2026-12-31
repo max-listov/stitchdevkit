@@ -1,11 +1,11 @@
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
-import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
-import type { ReleaseProject } from '../contract/project.ts';
 import {
   ActiveRuntimeManifestEntrySchema,
   type ActiveRuntimeManifestSet,
   ReadableActiveRuntimeManifestSetSchema,
-} from '../contract/runtime-manifest.ts';
+} from '../contract/active-runtime-manifest.ts';
+import type { PlacementNotApplicable } from '../contract/placement-applicability.ts';
+import type { ReleaseProject } from '../contract/project.ts';
 import type { ReleaseLayout } from '../engine/layout.ts';
 import { readReleaseMetadata } from '../engine/metadata.ts';
 import {

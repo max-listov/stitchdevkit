@@ -678,7 +678,7 @@ x
    * The order the stamp reads is the document's own repository's: the suite order, then the
    * fields that repository adds — and the sibling repository it is called from changes nothing.
    */
-  test('the order is read from the document own repository, with its own fields last', async () => {
+  test('the order is read from the document own repository, with its own fields before the number', async () => {
     const root = await scratch();
     await writeFile(
       path.join(root, '.passport.json'),
@@ -693,11 +693,11 @@ x
     const file = path.join(root, 'docs/backlog/inbox/2026-09-15-a-task.md');
     await Bun.write(file, WITH_JOURNAL);
     const order = await declaredHeaderOrder(file);
-    expect(order.slice(-3)).toEqual(['origin', 'voices', 'feedback']);
+    expect(order.slice(-4)).toEqual(['origin', 'voices', 'feedback', 'id']);
     const bare = await scratch();
     const elsewhere = path.join(bare, 'a-task.md');
     await Bun.write(elsewhere, WITH_JOURNAL);
-    expect((await declaredHeaderOrder(elsewhere)).at(-1)).toBe('voices');
+    expect((await declaredHeaderOrder(elsewhere)).slice(-2)).toEqual(['voices', 'id']);
   });
 });
 

@@ -36,7 +36,6 @@ export interface DesktopDevOwnerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly extraEnv?: Readonly<Record<string, string | undefined>>;
   readonly drainTimeoutMs?: number;
-  readonly lockfileIntervalMs?: number;
   readonly lockfileSettleMs?: number;
   readonly restartWaitMs?: number;
   readonly installSignalHandlers?: boolean;
@@ -337,9 +336,6 @@ export async function startDesktopDevOwner(
           lockfileRestartPromise = runLockfileRestart(relative);
         },
         {
-          ...(resolvedOptions.lockfileIntervalMs === undefined
-            ? {}
-            : { intervalMs: resolvedOptions.lockfileIntervalMs }),
           ...(resolvedOptions.lockfileSettleMs === undefined
             ? {}
             : { settleMs: resolvedOptions.lockfileSettleMs }),

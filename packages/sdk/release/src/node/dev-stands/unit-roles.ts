@@ -82,6 +82,34 @@ function parseUnitWorkingDirectory(bytes: Uint8Array): string | undefined {
   return found;
 }
 
+/**
+ * How the unit's own command runs Next.js: `next dev` or the `dev` script of the package, `next start`
+ * or the standalone server. A command that says neither answers `undefined`.
+ */
+function parseUnitNextMode(bytes: Uint8Array): DevStandRoleDeclaration['nextMode'] {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  let mode: DevStandRoleDeclaration['nextMode'];
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line.startsWith('ExecStart=')) continue;
+    const words = line
+      .slice('ExecStart='.length)
+      .split(/\s+/)
+      .map((word) => word.replace(/^["']|["']$/g, ''));
+    const after = (name: string) =>
+      words.flatMap((word, index) =>
+        path.basename(word) === name ? [words[index + 1]] : [],
+      );
+    if (
+      after('next').includes('start') ||
+      words.some((word) => word.endsWith('standalone/server.js'))
+    )
+      mode = 'build';
+    else if (after('next').includes('dev') || after('run').includes('dev')) mode = 'dev';
+  }
+  return mode;
+}
+
 interface CachedUnitRole {
   readonly role: DiscoveredUnitRole | null;
   readonly timerPath: string | null;
@@ -242,6 +270,7 @@ export async function scanDevStandUnitRoles(
       unit = timerName;
     }
     const workingDirectory = parseUnitWorkingDirectory(read.bytes);
+    const nextMode = parseUnitNextMode(read.bytes);
     const found: DiscoveredUnitRole = {
       standId: ownership.id,
       root: ownership.root,
@@ -250,6 +279,7 @@ export async function scanDevStandUnitRoles(
         id: ownership.role,
         unit,
         ...(workingDirectory === undefined ? {} : { workingDirectory }),
+        ...(nextMode === undefined ? {} : { nextMode }),
         stopTimeoutMs: parseUnitStopTimeoutMs(read.bytes),
         startTimeoutMs: DEFAULT_START_TIMEOUT_MS,
       },

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runProcess } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
@@ -137,6 +137,33 @@ describe('a preview added from an archive its owner handed over', () => {
     });
     expect(await inspectPackagePreviews(root)).toEqual([]);
     expect(await versions(root)).toBe('1.0.0 1.0.0');
+  }, 240_000);
+
+  test('a shell that closes new files to others leaves the installed package and the cache open', async () => {
+    const { root, member } = await consumer();
+    const kit = await packed(KIT, '1.1.0', await tempRoot('preview-archive-handed-'));
+    const cache = path.join(await tempRoot('preview-archive-cache-'), 'cache');
+    const cliFile = path.resolve(import.meta.dir, '../release/src/devkit-cli.ts');
+    const sha256 = sha256Hex(await readFile(kit));
+    const added = await runProcess(
+      [
+        'sh',
+        '-c',
+        'umask 077 && exec bun "$@"',
+        'sh',
+        ...[cliFile, 'preview', 'add', kit, root, '--sha256', sha256, '--confirm'],
+      ],
+      root,
+      { timeoutMs: 120_000, environmentWith: { BUN_INSTALL_CACHE_DIR: cache } },
+    );
+    expect(added).toMatchObject({ exitCode: 0 });
+    const written = (await readdir(cache, { recursive: true, withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name === 'index.js')
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    expect(written).not.toEqual([]);
+    const installed = path.join(path.dirname(member), 'node_modules', KIT, 'index.js');
+    for (const file of [installed, ...written])
+      expect((await stat(file)).mode & 0o777).toBe(0o644);
   }, 240_000);
 
   test('an archive whose SHA-256 is not the one named, or that is no package archive, is refused before the consumer changes', async () => {

@@ -1,14 +1,20 @@
 import { type CliStep, type CliStepOptions, startCliStep } from 'stitchkit/cli';
 import { QUALITY_OPERATIONS } from '../../../quality/src/quality-operations.ts';
+import { TASK_COMMANDS } from '../../../quality/src/task-cli-arguments.ts';
 import { CodedError } from '../../../src/coded-error.ts';
 import { InstalledReleaseRefusal } from '../../../src/installed-release-refusal.ts';
-import type { StepOutputObserver } from '../../../src/step-output.ts';
+import type {
+  StepOutputObserver,
+  StepRefusal,
+  StepRefusalObserver,
+} from '../../../src/step-output.ts';
 import { DEV_STAND_COMMANDS } from '../dev-stand/bin-args.ts';
 import { NodeCliUsageError } from '../node/release/cli-arguments.ts';
 import { RUN_REFUSED_EXIT } from '../node/script-run.ts';
 import { isQuickRunCommand } from '../quick-run/cli-args.ts';
 import { QuickRunRefusal } from '../quick-run/contract.ts';
-import { DEVKIT_STEP_SPECS, type DevkitStepSpec } from './cli-step-specs.ts';
+import type { DevkitStepSpec } from './cli-step-spec.ts';
+import { DEVKIT_STEP_SPECS } from './cli-step-specs.ts';
 import { DELEGATED_COMMAND_NAMES } from './delegated-help.ts';
 import { DEVKIT_PROGRAM } from './program-identity.ts';
 import { bindStepInterruptHandlers } from './step-interrupt.ts';
@@ -31,20 +37,18 @@ const KNOWN_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
   site: new Set(['verify', 'compare']),
   projects: new Set(['folder']),
   delivery: new Set(['start', 'end', 'stop', 'show']),
-  task: new Set([
-    'new',
-    'take',
-    'hold',
-    'done',
-    'freeze',
-    'tick',
-    'check',
-    'settle',
-    'delivered',
-    'show',
+  task: new Set(TASK_COMMANDS),
+  doc: new Set(['check', 'status', 'attach']),
+  evidence: new Set(['build', 'check', 'collage']),
+  'release-history': new Set([
     'list',
+    'show',
+    'upcoming',
+    'note',
+    'take',
+    'settle',
+    'accept',
   ]),
-  'release-history': new Set(['list', 'show', 'accept']),
   installable: new Set([
     'seal',
     'verify',
@@ -174,7 +178,11 @@ interface StepOutcome {
  * Checks that say what they found. One that ran to its end did what it was asked, with an exit code of 1 when
  * there is something to fix; `refused` is left to a command that would not do its work.
  */
-const TELLS_FINDINGS: ReadonlySet<string> = new Set(['quality backlog', 'quality check']);
+const TELLS_FINDINGS: ReadonlySet<string> = new Set([
+  'doc check',
+  'quality backlog',
+  'quality check',
+]);
 
 /** How a step ends by the exit code of its command. */
 function outcomeOf(operation: string, exitCode: number): StepOutcome {
@@ -199,6 +207,7 @@ function finishExitCode(
   operation: string,
   exitCode: number,
   reported: unknown,
+  refusal: StepRefusal | null,
 ): void {
   if (exitCode === 1 && reported !== undefined && TELLS_FINDINGS.has(operation)) {
     step.succeed(reported);
@@ -207,12 +216,19 @@ function finishExitCode(
   const { end, code, status } = outcomeOf(operation, exitCode);
   const output = operation === 'run' ? { status, exitCode } : reported;
   if (end === 'succeed') step.succeed(output);
-  else step[end]({ code, output });
+  else
+    step[end]({
+      code: refusal?.code ?? code,
+      reason: refusal?.reason,
+      output,
+    });
 }
 
 /** Active `STITCHKIT_STEPS` handle for one dispatched `devkit` invocation. */
 export interface DevkitStepHandle {
   readonly onStepOutput: StepOutputObserver;
+  /** Why the command says no: the code and the words it prints itself. */
+  readonly onStepRefusal: StepRefusalObserver;
   finishExit(code: number | null): void;
   finishError(error: unknown): void;
   dispose(): void;
@@ -237,12 +253,17 @@ export function openDevkitStep(
       : undefined,
   );
   let reportedOutput: unknown;
+  let refusal: StepRefusal | null = null;
   return {
     onStepOutput: (output) => {
       reportedOutput = output;
     },
+    onStepRefusal: (said) => {
+      refusal = said;
+    },
     finishExit: (code) => {
-      if (code !== null) finishExitCode(step, options.operation, code, reportedOutput);
+      if (code !== null)
+        finishExitCode(step, options.operation, code, reportedOutput, refusal);
     },
     finishError: (error) => {
       finishThrownError(step, error, reportedOutput);

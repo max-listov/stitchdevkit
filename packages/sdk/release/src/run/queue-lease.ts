@@ -1,11 +1,10 @@
-import { constants } from 'node:fs';
-import { type FileHandle, open, rm } from 'node:fs/promises';
+import { close, fstat } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
-import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import { keepFileOpen } from '../../../src/held-file.ts';
-import { kernelFlock } from '../../../src/kernel-flock.ts';
+import { acquireFileLease, probeFileLease } from '../../../src/lease-file.ts';
 
 function runPlacesDirMode(): number {
   return process.platform === 'linux' ? 0o2770 : 0o770;
@@ -23,63 +22,53 @@ function runWaiterLeaseFile(stateRoot: string, waitId: string): string {
   );
 }
 
-async function acquireLeaseFile(
-  file: string,
-  busyPrefix: string,
-): Promise<() => Promise<void>> {
-  await mkdirExactMode(path.dirname(file), {
-    mode: runPlacesDirMode(),
-    recursive: true,
-  });
-  const cloexec =
-    'O_CLOEXEC' in constants && typeof constants.O_CLOEXEC === 'number'
-      ? constants.O_CLOEXEC
-      : 0;
-  const handle: FileHandle = await open(
-    file,
-    constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | cloexec,
-    0o640,
-  );
-  const flock = await kernelFlock();
-  try {
-    if (!flock.tryLock(handle.fd, 'exclusive')) {
-      throw new Error(`${busyPrefix}: ${file}`);
-    }
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
-  const letGo = keepFileOpen(handle);
-  let closed = false;
-  return async () => {
-    if (closed) return;
-    closed = true;
-    letGo();
-    try {
-      flock.unlock(handle.fd);
-    } finally {
-      await handle.close();
-      await rm(file, { force: true });
-    }
-  };
+/** A held lease: giving it back removes its file. */
+export interface HeldLease {
+  /** Where the line is. */
+  readonly stateRoot: string;
+  readonly fd: number;
+  readonly release: () => Promise<void>;
 }
 
-async function probeLeaseFile(file: string): Promise<'held' | 'released' | 'absent'> {
-  const handle = await orNullWhenAbsent(() =>
-    open(file, constants.O_RDONLY | constants.O_NOFOLLOW),
-  );
-  if (handle === null) return 'absent';
-  try {
-    const flock = await kernelFlock();
-    const sharedAcquired = flock.tryLock(handle.fd, 'shared');
-    if (sharedAcquired) {
-      flock.unlock(handle.fd);
-      return 'released';
-    }
-    return 'held';
-  } finally {
-    await handle.close();
-  }
+async function acquireLeaseFile(
+  stateRoot: string,
+  file: string,
+  busyPrefix: string,
+): Promise<HeldLease> {
+  const lease = await acquireFileLease(file, {
+    busyPrefix,
+    directoryMode: runPlacesDirMode(),
+    mode: 0o640,
+  });
+  return { stateRoot, ...lease };
+}
+
+/**
+ * The lease this process already holds under a bare descriptor, because it was another program when it took it
+ * (`run-rest-program.ts`). `null` when the descriptor is not that file.
+ */
+export async function adoptRunWaiterLease(
+  stateRoot: string,
+  waitId: string,
+  fd: number,
+): Promise<HeldLease | null> {
+  const file = runWaiterLeaseFile(stateRoot, waitId);
+  const named = await orNullWhenAbsent(() => stat(file));
+  // tolerates: a descriptor that is not open is not the lease.
+  const own = await promisify(fstat)(fd).catch(() => null);
+  if (named === null || own === null || named.ino !== own.ino || named.dev !== own.dev)
+    return null;
+  let closed = false;
+  return {
+    stateRoot,
+    fd,
+    release: async () => {
+      if (closed) return;
+      closed = true;
+      await promisify(close)(fd);
+      await rm(file, { force: true });
+    },
+  };
 }
 
 /**
@@ -93,10 +82,12 @@ export async function acquireRunHolderLease(
   stateRoot: string,
   admissionId: string,
 ): Promise<() => Promise<void>> {
-  return acquireLeaseFile(
+  const lease = await acquireLeaseFile(
+    stateRoot,
     runHolderLeaseFile(stateRoot, admissionId),
     'run-holder-lease-busy',
   );
+  return lease.release;
 }
 
 /**
@@ -109,7 +100,7 @@ export async function probeRunHolderLease(
   stateRoot: string,
   admissionId: string,
 ): Promise<'held' | 'released' | 'absent'> {
-  return probeLeaseFile(runHolderLeaseFile(stateRoot, admissionId));
+  return probeFileLease(runHolderLeaseFile(stateRoot, admissionId));
 }
 
 export async function removeRunHolderLease(
@@ -127,8 +118,12 @@ export async function removeRunHolderLease(
 export async function acquireRunWaiterLease(
   stateRoot: string,
   waitId: string,
-): Promise<() => Promise<void>> {
-  return acquireLeaseFile(runWaiterLeaseFile(stateRoot, waitId), 'run-waiter-lease-busy');
+): Promise<HeldLease> {
+  return acquireLeaseFile(
+    stateRoot,
+    runWaiterLeaseFile(stateRoot, waitId),
+    'run-waiter-lease-busy',
+  );
 }
 
 /** Probe whether a queue waiter's optional kernel lease is `'held'`, `'released'`, or `'absent'`. */
@@ -136,7 +131,7 @@ export async function probeRunWaiterLease(
   stateRoot: string,
   waitId: string,
 ): Promise<'held' | 'released' | 'absent'> {
-  return probeLeaseFile(runWaiterLeaseFile(stateRoot, waitId));
+  return probeFileLease(runWaiterLeaseFile(stateRoot, waitId));
 }
 
 export async function removeRunWaiterLease(

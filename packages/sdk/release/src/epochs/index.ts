@@ -8,7 +8,7 @@ export {
   describeAppRecord,
   type EmptyAppRecord,
 } from './app-line.ts';
-export type { ExtraLogDeclaration } from './baseline-contract.ts';
+export type { ExtraLogDeclaration } from './declaration-contract.ts';
 export {
   EPOCH_ENVIRONMENT_FILE_ENV,
   EPOCH_RUNTIME_ROOT_ENV,

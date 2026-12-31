@@ -15,7 +15,7 @@ import {
 } from './node-publications-contract.ts';
 import {
   type PublicationTransitionRead,
-  readPublicationTransitions,
+  readRecentPublicationTransitions,
 } from './transition-read.ts';
 
 /** How far back a run that is still going may have begun. */
@@ -90,7 +90,7 @@ class JournalTail {
 
   async readPage(): Promise<void> {
     const start = Math.max(0, this.end - PAGE_RECORDS);
-    const outcomes = await readPublicationTransitions(
+    const outcomes = await readRecentPublicationTransitions(
       this.layout,
       this.names.slice(start, this.end),
     );
@@ -227,6 +227,16 @@ async function publisherOf(
     : 'unverifiable';
 }
 
+/** A run that is over, or paused, and ended before the retention window: it is not shown whoever published it. */
+function isPast(run: RecordedRun, nowMs: number): boolean {
+  const { state, pausedBefore } = run.last.payload;
+  if (state === 'superseded') return true;
+  return (
+    (isOver(run) || pausedBefore !== undefined) &&
+    nowMs - Date.parse(run.last.occurredAt) > NODE_PUBLICATION_RETENTION_MS
+  );
+}
+
 /**
  * The state to show, or `null` for a run that is no longer of interest: one that ended before the
  * retention window, and one nobody can check that has been silent for longer than a run is.
@@ -239,11 +249,12 @@ function shownState(input: {
 }): NodePublication['state'] | null {
   const { run, publisher, replaced, nowMs } = input;
   const { state } = run.last.payload;
-  /* Closed by the word of the run that replaced it, which is in the answer itself. */
-  if (state === 'superseded') return null;
+  /* A superseded one is closed by the word of the run that replaced it, which is in the answer itself. */
+  if (isPast(run, nowMs)) return null;
   const silentMs = nowMs - Date.parse(run.last.occurredAt);
   const recent = silentMs <= NODE_PUBLICATION_RETENTION_MS;
-  if (isOver(run)) return recent ? (state === 'failed' ? 'failed' : 'verified') : null;
+  if (isOver(run)) return state === 'failed' ? 'failed' : 'verified';
+  if (run.last.payload.pausedBefore !== undefined) return 'paused';
   if (publisher === 'alive') return 'running';
   if (publisher === 'gone' || replaced) return recent ? 'aborted' : null;
   return silentMs <= UNCHECKED_SILENCE_MS ? 'running' : null;
@@ -277,6 +288,7 @@ async function readShownPublications(
   const runs = recordedRuns(tail.transitions);
   const shown: { publication: NodePublication; run: RecordedRun }[] = [];
   for (const { run, mirrors } of withMirrors(runs)) {
+    if (isPast(run, nowMs)) continue;
     const { first, last } = run;
     const publisher = await publisherOf(run, probe);
     const newest = runs.findLast((other) => targetKey(other.last) === targetKey(last));
@@ -314,6 +326,7 @@ async function readShownPublications(
         /* A run whose first record is a later stage began before the part that was read. */
         startedAt: first.payload.transitionOrdinal <= 1 ? transitionStart(first) : null,
         updatedAt: last.occurredAt,
+        publishedAt: latest((payload) => payload.publishedAt),
         finishedAt: isOver(run) ? last.occurredAt : null,
         expectedFinishAt: null,
         detail: last.payload.detail ?? null,

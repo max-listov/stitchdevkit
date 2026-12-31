@@ -12,20 +12,20 @@ import {
 import { NODE_ROOT_ENVIRONMENT } from '../../src/node-target-root.ts';
 import { RUN_PROGRESS_ENVIRONMENT } from '../../src/run-progress-contract.ts';
 import { type RunTime, RunTimeSchema } from '../../src/run-times.ts';
-import { shortRunByItsMemory } from '../src/node/known-run.ts';
+import { measuredMemory, neededMemory } from '../src/node/known-run.ts';
 import { admissionWaitsOut } from '../src/node/run-line.ts';
 import { renderNodeQueue } from '../src/node/run-queue-cli.ts';
 import { admitRun, type RunAdmissionOutcome } from '../src/run/admission.ts';
 import { changeRunRaises, enterRunQueue } from '../src/run/admission-queue.ts';
 import { NodeQueueSnapshotSchema } from '../src/run/node-queue.ts';
-import { type RunExpected, readRunExpected } from '../src/run/run-expected.ts';
+import { type RunExpectation, readRunExpected } from '../src/run/run-expected.ts';
 import {
   orderRunWaiters,
   RUN_WAITER_AGING_SECONDS,
   SHORT_RUNS_BEFORE_LONG,
 } from '../src/run/run-line-order.ts';
 import { estimateRunWaits } from '../src/run/run-wait-estimate.ts';
-import { knownShort, SHORT_RUN_SECONDS } from '../src/run/short-place.ts';
+import { SHORT_RUN_SECONDS, whyLongRun } from '../src/run/short-place.ts';
 import { stageRunQueue } from './fixtures/node-settings.ts';
 import { probeWhere } from './fixtures/process-owner-probe.ts';
 
@@ -61,7 +61,7 @@ function ran(seconds: number, given: Partial<RunTime> = {}): RunTime {
 }
 
 const isShortRun = (runs: RunTime[], command: string) =>
-  knownShort(runs, command).short !== null;
+  whyLongRun(runs, command) === null;
 
 describe('what makes a run short', () => {
   const short = [ran(100), ran(120), ran(SHORT_RUN_SECONDS)];
@@ -136,7 +136,7 @@ describe('what makes a run short', () => {
   });
 
   test('a run that goes as a long one says why', () => {
-    const why = (runs: RunTime[], command = 'build') => knownShort(runs, command).whyLong;
+    const why = (runs: RunTime[], command = 'build') => whyLongRun(runs, command);
     expect(why(short)).toBeNull();
     expect(why([ran(60), ran(over)])).toBe(
       '1 of the last 2 runs of this command took over 3 min',
@@ -156,19 +156,31 @@ describe('what makes a run short', () => {
     const took = (peakMemoryBytes: number | null, command = 'build') =>
       ran(60, { command, usage: { cpuMs: 1, peakMemoryBytes } });
     const runs = [took(400), took(800), took(null), took(4_000, 'build --all')];
-    expect(knownShort(runs, 'build').short).toEqual({ memoryBytes: 1_000 });
+    expect(measuredMemory(runs, 'build')).toMatchObject({
+      bytes: 1_000,
+      peakBytes: 800,
+      runs: 2,
+    });
     /* A new command is counted at the most its label took. */
-    expect(knownShort(runs, 'build /tmp/2').short).toEqual({ memoryBytes: 5_000 });
-    const refusal = (memoryBytes: number | null, free: number, memoryMb?: number) =>
-      shortRunByItsMemory({ memoryBytes }, 1, memoryMb, {
-        totalBytes: 16_000,
-        measureAvailable: async () => free,
-      }).memoryRefusal();
-    expect(await refusal(1_000, 1_000)).toBeNull();
-    expect(await refusal(1_000, 999)).toContain('available=999 B; requested=1000 B');
-    expect(await refusal(1_000, 1_000, 1)).toContain('requested=1048576 B');
-    expect(await refusal(null, 1_000)).toBeNull();
-    expect(await refusal(null, 999)).toContain('requested=1000 B');
+    expect(measuredMemory(runs, 'build /tmp/2')?.bytes).toBe(5_000);
+    expect(measuredMemory([took(null)], 'build')).toBeNull();
+    /* A run of broken code says nothing of the next one, unless no other was measured. */
+    const broken = { ...took(9_000), status: 'failed' as const };
+    expect(measuredMemory([...runs, broken], 'build')?.peakBytes).toBe(800);
+    expect(measuredMemory([broken], 'build')?.peakBytes).toBe(9_000);
+    const memory = measuredMemory([took(8 * 1_024 ** 3)], 'build');
+    expect(neededMemory({ memory, memoryMb: undefined })).toEqual({
+      bytes: 10 * 1_024 ** 3,
+      from: `a quarter more than the 8.0 GiB of its run that ended ${memory?.at}, the most of its last 1 measured; --memory-mb names another one`,
+    });
+    expect(neededMemory({ memory, memoryMb: 1 })).toEqual({
+      bytes: 1_048_576,
+      from: 'what --memory-mb says',
+    });
+    expect(neededMemory({ memory: null, memoryMb: undefined }, 16_000)).toEqual({
+      bytes: 1_000,
+      from: 'a sixteenth of this machine, because none of its runs was measured; --memory-mb names another one',
+    });
   });
 });
 
@@ -184,7 +196,9 @@ describe('the order of the line', () => {
     short: usualSeconds !== null && usualSeconds <= SHORT_RUN_SECONDS,
     whyLong: null,
     passed,
+    resourcePlace: false,
     deliveries: [],
+    shortOfMemory: null,
   });
   const order = (
     waiters: ReturnType<typeof waiting>[],
@@ -313,6 +327,7 @@ test('a wait is said from what the runs before it usually take, and only where t
       ],
       waiters: [
         {
+          id: null,
           waitId: '00000000-0000-4000-8000-000000000001',
           position: 1,
           label: 'app-deploy',
@@ -368,7 +383,8 @@ test('it starts beside full places and a raised project, one at a time, and take
   const ask = (label: string, options: Partial<Parameters<typeof admitRun>[0]> = {}) =>
     admitRun({ stateRoot, concurrentRuns: 2, label, now, ...probe, ...options });
   let refusal: string | null = null;
-  const short = { places: 1, memoryRefusal: async () => refusal };
+  const short = { places: 1 };
+  const machineBusy = async () => refusal;
   const long = [granted(await ask('first')), granted(await ask('second'))];
   const waiting = await enterRunQueue({
     stateRoot,
@@ -395,15 +411,15 @@ test('it starts beside full places and a raised project, one at a time, and take
   }));
 
   expect(await ask('ordinary')).toMatchObject({ reason: 'run-admission-full' });
-  refusal = 'starts beside the others when its memory fits';
-  const tight = await ask('build', { short });
+  refusal = 'it starts beside the others when its memory fits';
+  const tight = await ask('build', { short, machineBusy });
   expect(tight).toMatchObject({
-    reason: 'run-admission-full',
-    detail: expect.stringContaining('It is short, and starts beside the others when'),
+    reason: 'run-admission-machine-busy',
+    detail: expect.stringContaining('it starts beside the others when its memory fits'),
   });
   expect(admissionWaitsOut(tight.status === 'refused' ? tight.reason : '')).toBe(true);
   refusal = null;
-  const build = granted(await ask('build', { short }));
+  const build = granted(await ask('build', { short, machineBusy }));
   expect(build).toMatchObject({ shortPlace: true, held: 3, limit: 2 });
   expect(await ask('lint', { short })).toMatchObject({
     detail: expect.stringContaining('the short place is held by "build"'),
@@ -494,7 +510,7 @@ test('devkit run gives it to the command it knows, and to a new command of a lab
       command('build', QUICK, ['--memory-mb', '9999999', '--no-wait']),
     );
     expect(huge.exitCode).toBe(75);
-    expect(huge.stderr).toContain('when its memory fits: available=');
+    expect(huge.stderr).toContain('when its memory fits: it needs ');
     expect((await holders()).map(({ label }) => label)).toEqual(['gate']);
   } finally {
     long.kill('SIGTERM');
@@ -524,13 +540,14 @@ test('a short run takes a free place before a raised project, three times at mos
   const stateRoot = await tempRoot('devkit-short-first-');
   const now = () => new Date(BEGAN);
   const probe = { probeOwner: probeWhere(() => true), readProcessIdentity: identity };
-  const known: Omit<RunExpected, 'passed'> = {
+  const known: RunExpectation = {
     usualMs: 60_000,
     short: true,
     whyLong: null,
+    resourcePlace: false,
     deliveries: [],
   };
-  const short = { places: 0, memoryRefusal: async () => null };
+  const short = { places: 0 };
   const node = { stateRoot, now, ...probe };
   const wait = (label: string, pid: number, expected = known) =>
     enterRunQueue({ ...node, label, pid, expected, waitSeconds: 7_200 });
@@ -540,6 +557,7 @@ test('a short run takes a free place before a raised project, three times at mos
     usualMs: 1_800_000,
     short: false,
     whyLong: '3 of the last 3 runs of this command took over 3 min',
+    resourcePlace: false,
     deliveries: [],
   });
   for (let run = 0; run < SHORT_RUNS_BEFORE_LONG; run += 1) {
@@ -627,7 +645,7 @@ test('a run that outlasts the short place is counted as a long one, and never ad
   let seconds = 0;
   const now = () => new Date(BEGAN + seconds * 1_000);
   const probe = { probeOwner: probeWhere(() => true), readProcessIdentity: identity };
-  const short = { places: 1, memoryRefusal: async () => null };
+  const short = { places: 1 };
   const ask = (label: string, options = {}) =>
     admitRun({ stateRoot, concurrentRuns: 2, label, now, ...probe, ...options });
   const first = granted(await ask('gate'));

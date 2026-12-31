@@ -69,12 +69,18 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   },
   {
     name: 'doctor',
-    description: 'Inspect consumer readiness, backlogs, and run-queue scripts [--json].',
+    description:
+      'Inspect consumer readiness, backlogs and run-queue scripts, or whether this machine enters the hosts it releases to with its own keys (--release-hosts) [--json].',
   },
   {
     name: 'doc',
     description:
-      'Check Markdown document blocks, inline media, and local links, or attach media into <docs>/assets/<doc>/ (<check|attach>) [--json].',
+      'Check the blocks, media, local links and header words of Markdown documents, list how research, decisions and architecture stand, or attach media into <docs>/assets/<doc>/ (<check|status|attach>) [--json].',
+  },
+  {
+    name: 'evidence',
+    description:
+      'Finish the evidence of a task from its shots, check it, or put pictures of before and after side by side (build <task.md>|check [paths]|collage <proof.json>) [--json].',
   },
   {
     name: 'verify',
@@ -102,6 +108,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
       'List every project of this machine with its checkouts [--json], or name the folder its repositories are in (folder <directory>).',
   },
   {
+    name: 'backup',
+    description:
+      'Keep an encrypted copy of the work of this machine that is published nowhere, and write it out again (<snapshot|restore|list|prune|check|watch>) [--json].',
+  },
+  {
     name: 'task',
     description:
       'Write a task, take it, put it off, close it, tick its items or show it, with its folder, dates and journal together (new|take|hold|done|freeze|tick|check|settle|delivered|show|list [--json]).',
@@ -110,6 +121,11 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
     name: 'delivery',
     description:
       'Time the way of a product from the change to the machine, stage by stage beside the earlier deliveries (start|end|stop|show [--json]).',
+  },
+  {
+    name: 'batch',
+    description:
+      'Let one session check what several write in one repository: the others get no run place (open|check|close|show [--json]).',
   },
   {
     name: 'preview',
@@ -162,7 +178,7 @@ const DELEGATED_HELP_ENTRIES: ReadonlyArray<{
   {
     name: 'release-history',
     description:
-      'Every release this machine made, deployments and publications, found by project, outcome and date (<list|show|accept>) [--json].',
+      'Every release this machine made, deployments and publications, found by project, outcome and date, and why the failed ones failed (<list|show|upcoming|note|take|settle|accept>) [--json].',
   },
   {
     name: 'settings',

@@ -295,7 +295,9 @@ export const runManualRollback: RunnerCommand = async ({
   const staging = path.dirname(Bun.main);
   const stageFile = path.join(staging, ROLLBACK_STAGE_FILE);
   const answer = async (verdict: RollbackNodeAnswer): Promise<void> =>
-    writeFileAtomic(path.join(staging, ROLLBACK_ANSWER_FILE), JSON.stringify(verdict));
+    writeFileAtomic(path.join(staging, ROLLBACK_ANSWER_FILE), JSON.stringify(verdict), {
+      mode: 0o600,
+    });
 
   if (args[2] === 'prepare') {
     if (observation && stateRoot)
@@ -337,7 +339,7 @@ export const runManualRollback: RunnerCommand = async ({
           startedAt,
         }),
       ),
-      { replace: false },
+      { replace: false, mode: 0o600 },
     );
     return;
   }

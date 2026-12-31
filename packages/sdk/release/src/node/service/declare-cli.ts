@@ -260,6 +260,7 @@ export async function runNodeServiceDeclare(input: {
      * there, while the service was listening in the application's own run root.
      */
     socketPath: platformPaths.nodeObservationSocket,
+    nodeId: profile.nodeId,
     callers: declared.callers,
   });
   if (options['--check'] !== undefined) {

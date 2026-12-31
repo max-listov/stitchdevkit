@@ -25,6 +25,7 @@ import {
   previewServingDatabaseMaintenanceRecovery,
   recoverServingDatabaseMaintenance,
 } from '../transports/database-maintenance-recovery.ts';
+import { deployUsage } from '../transports/deploy-usage.ts';
 import { recoverServingDeploymentReservations } from '../transports/deployment-reservation-recovery.ts';
 import { runMirrorSync } from '../transports/mirror-sync.ts';
 import { cancelRemoteRelease } from '../transports/release-control.ts';
@@ -33,11 +34,7 @@ import {
   reanchorEquivalentProductionHistory,
   repairProjectHistory,
 } from '../transports/repair.ts';
-import {
-  type DeployRequest,
-  deployUsage,
-  parseDeployRequest,
-} from '../transports/schemas.ts';
+import { type DeployRequest, parseDeployRequest } from '../transports/schemas.ts';
 import { collectServingGarbage } from '../transports/serving-gc.ts';
 import { runPlanCli, runPrewarmCli } from './deploy-plan-cli.ts';
 import { executeDeployRelease } from './deploy-release.ts';

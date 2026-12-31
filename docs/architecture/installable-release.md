@@ -411,6 +411,7 @@ the first such release, build the tree once more under a lower version.
 | `damaged-file` | exit 3 for every file changed by a byte, with the checksums left alone and with them changed to match |
 | `foreign-signature` | exit 3 |
 | `another-version` | a refusal when `--version` is not the version of the folder |
+| `refused-download` | asked without `--from`, with a web that answers 404: exit 3, and the same reason whether curl ends with 22 or, as the curl 8.14.1 of macOS 27.3 with `--retry`, with 0. An installer that does not ask curl is not judged |
 | `foreign-command` | exit 2 over a file and over a link of somebody else in the place of the command, and both stay as they were |
 | `earlier-installation` | a command that leads through the link of `earlier` and answers `--version` with its help is updated, and `--previous` puts it back as it was, twice; the same script that leads past the link is refused with exit 2. A product without `earlier` is not judged |
 | `two-signatures` | installed when the second signature is the one that matches |

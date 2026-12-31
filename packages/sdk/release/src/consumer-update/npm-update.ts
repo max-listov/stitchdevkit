@@ -1,6 +1,6 @@
 import { mkdir, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { withExclusiveLock, writeFileAtomic } from 'stitchkit/files';
+import { withExclusiveLock } from 'stitchkit/files';
 import { loadSelf } from '../../../src/accountability/inspect.ts';
 import {
   ambientEnvironmentWithoutInspector,
@@ -30,7 +30,9 @@ import {
   removeEmptyDir,
 } from '../../../src/legacy-consumer-cleanup.ts';
 import { DEVKIT_PACKAGE_NAME } from '../../../src/package-identity.ts';
+import { writeProjectFile } from '../../../src/project-file.ts';
 import { acquireRunScratch } from '../../../src/run-scratch.ts';
+import { withSharedUmask } from '../../../src/shared-umask.ts';
 import type { GithubReleasesNodeUpdateSource } from '../node/update/source-github-releases.ts';
 import { pruneDependencyStore } from './dependency-store.ts';
 import { DEFAULT_NPM_REGISTRY, verifySignedNpmArchive } from './npm-signed-archive.ts';
@@ -71,15 +73,17 @@ async function runBunInstall(input: {
     ...(input.frozen ? ['--frozen-lockfile'] : []),
     ...(input.registry ? ['--registry', input.registry] : []),
   ];
-  const result = await runFiniteCommand({
-    argv,
-    cwd: input.installRoot,
-    environment: bunInstallEnvironment(input.temporary, input.registry),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
-    timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
-    ...(input.signal ? { signal: input.signal } : {}),
-  });
+  const result = await withSharedUmask(() =>
+    runFiniteCommand({
+      argv,
+      cwd: input.installRoot,
+      environment: bunInstallEnvironment(input.temporary, input.registry),
+      descendants: 'terminate-after-leader',
+      output: { capture: { maxBytes: INSTALL_OUTPUT_MAX_BYTES } },
+      timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
+    }),
+  );
   requireExitZero(result, argv.join(' '));
 }
 
@@ -119,7 +123,7 @@ async function applyNpmTransaction(
 
     for (const entry of plan.manifestUpdates) {
       await assertConsumerPath(plan.consumerRoot, entry.file, 'package manifest');
-      await writeFileAtomic(entry.file, entry.nextContent);
+      await writeProjectFile(entry.file, entry.nextContent);
     }
     if (plan.retireReceiptPath) {
       await rm(plan.retireReceiptPath, { force: true });

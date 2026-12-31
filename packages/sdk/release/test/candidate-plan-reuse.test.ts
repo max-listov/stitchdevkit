@@ -21,11 +21,8 @@ import {
 } from '../src/engine/stages/prepare-candidate.ts';
 import { foreignStatusLines } from '../src/engine/stages/sync.ts';
 import { ComponentReleasePlanSchema } from '../src/plan/component-plan-contract.ts';
-import {
-  DEPLOY_OPTIONS,
-  deployUsage,
-  parseDeployRequest,
-} from '../src/transports/schemas.ts';
+import { DEPLOY_OPTIONS, deployUsage } from '../src/transports/deploy-usage.ts';
+import { parseDeployRequest } from '../src/transports/schemas.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';
 import { createReleaseFixture } from './project-fixture.ts';
 

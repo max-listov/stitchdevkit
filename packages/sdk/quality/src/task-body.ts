@@ -102,6 +102,18 @@ export function taskBodySectionOf(
   return sectionKeyOf(vocabulary, heading) ?? 'other';
 }
 
+/** The headings that begin a section of a task, outside code, with the line each stands on. */
+export function sectionHeadings(text: string): { heading: string; line: number }[] {
+  const { lines, offset } = bodyLines(text);
+  const prose = proseMask(lines);
+  return lines.flatMap((line, index) => {
+    const title = prose[index] ? HEADING.exec(line) : null;
+    return title === null || (title[1] ?? '').length > 2
+      ? []
+      : [{ heading: title[2] ?? '', line: index + offset + 1 }];
+  });
+}
+
 /** Scripts written without spaces between words, where a label is found inside a run of letters. */
 const UNSPACED =
   /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]+$/u;

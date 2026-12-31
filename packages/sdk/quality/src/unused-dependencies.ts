@@ -7,6 +7,7 @@ import {
   readTextOrNull,
   statOrNull,
 } from '../../src/fs-presence.ts';
+import { passedOverFolders } from './repository-files.ts';
 
 /**
  * Dependencies a workspace declares and nothing appears to use.
@@ -27,7 +28,6 @@ import {
  * returned rather than printed.
  */
 const SKIP_DIRECTORIES: ReadonlySet<string> = new Set([
-  'node_modules',
   'dist',
   '.next',
   '.turbo',
@@ -120,17 +120,21 @@ interface FileContents {
   contents: string;
 }
 
-async function scannedFiles(directory: string, found: string[] = []): Promise<string[]> {
+async function scannedFiles(
+  directory: string,
+  passedOver: (folder: string) => boolean,
+  found: string[] = [],
+): Promise<string[]> {
   const entries = await readdirOrNull(directory);
   if (entries === null) return found;
   for (const entry of entries) {
-    if (SKIP_DIRECTORIES.has(entry)) continue;
     const full = path.join(directory, entry);
+    if (passedOver(full)) continue;
     /* An entry that vanished between the listing and its `stat` is skipped; one that cannot be read raises. */
     const metadata = await statOrNull(full);
     if (!metadata) continue;
     if (metadata.isDirectory()) {
-      await scannedFiles(full, found);
+      await scannedFiles(full, passedOver, found);
       continue;
     }
     const dot = entry.lastIndexOf('.');
@@ -334,7 +338,8 @@ export async function findUnusedDependencies(input: {
     return owner;
   };
   const rootFiles = [];
-  for (const file of await readAll(await scannedFiles(workspaceRoot)))
+  const passedOver = await passedOverFolders(workspaceRoot, SKIP_DIRECTORIES);
+  for (const file of await readAll(await scannedFiles(workspaceRoot, passedOver)))
     if (
       !file.path.startsWith(`${packagesRoot}${path.sep}`) &&
       (await nearestManifestDirectory(path.dirname(file.path))) === workspaceRoot
@@ -353,7 +358,9 @@ export async function findUnusedDependencies(input: {
 
   const reports: UnusedDependencyReport[] = [];
   for (const workspacePackage of packages) {
-    const files = await readAll(await scannedFiles(workspacePackage.directory));
+    const files = await readAll(
+      await scannedFiles(workspacePackage.directory, passedOver),
+    );
     const configs = files.filter((file) =>
       isRootLevelConfig(path.relative(workspacePackage.directory, file.path)),
     );

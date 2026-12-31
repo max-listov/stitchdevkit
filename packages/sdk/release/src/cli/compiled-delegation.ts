@@ -4,6 +4,7 @@ import { loadOnDemand } from '../../../src/load-on-demand.ts';
 import {
   NODE_RUN_ENVIRONMENT,
   NODE_RUN_QUEUE_ENVIRONMENT,
+  RUN_REST_ENVIRONMENT,
 } from '../../../src/node-run-environment.ts';
 import { isStrictlyInside } from '../artifact/project-containment.ts';
 
@@ -45,6 +46,16 @@ const ProjectWorkspaceCommands: ReadonlySet<string> = new Set([
   'land',
   'installable',
 ]);
+
+/**
+ * The first release with a workspace command that came later than the others. A project with an older DevKit has
+ * nothing of its own to answer with, so the command stays here.
+ */
+const WorkspaceCommandSince: Readonly<Record<string, string>> = { doc: '0.336.0' };
+
+/** The release a DevKit names itself by; a build made before that release counts as the release. */
+const releaseIn = (text: string): string | null =>
+  /\d+\.\d+\.\d+/u.exec(text)?.[0] ?? null;
 
 function extractWorkspaceCandidatePaths(
   subcommand: string,
@@ -159,8 +170,12 @@ async function resolveDelegatedManifestPath(input: {
     if (input.subcommand === 'verify' && input.args.includes('--signed-release')) {
       return null;
     }
-    /* The processes are the machine's, not the project's. */
-    if (input.subcommand === 'doctor' && input.args[0] === '--processes') return null;
+    /* The processes and the hosts it releases to are the machine's, not the project's. */
+    if (
+      input.subcommand === 'doctor' &&
+      (input.args[0] === '--processes' || input.args[0] === '--release-hosts')
+    )
+      return null;
     for (const candidate of extractWorkspaceCandidatePaths(
       input.subcommand,
       input.args,
@@ -199,12 +214,16 @@ async function resolveDelegatedManifestPath(input: {
 /**
  * When a standalone compiled `devkit` binary (`$bunfs`) runs a project command inside a checkout
  * with its own installed `stitchdevkit`, delegate to that project's `bin.devkit` via `bun`.
+ *
+ * A check of the project's older DevKit says so first: without the line its green cannot be told from a green of
+ * this one, and a rule or a correction that is installed on the machine looks as if it did not work.
  */
 export async function tryDelegateCompiledToProjectDevkit(input: {
   readonly cwd: string;
   readonly subcommand: string;
   readonly args: readonly string[];
   readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly stderr: (text: string) => void;
 }): Promise<{ delegated: boolean; exitCode?: number }> {
   const env = input.env ?? Bun.env;
   if (!Bun.main.includes('$bunfs')) return { delegated: false };
@@ -213,11 +232,13 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
   if (manifestPath === null) return { delegated: false };
   let realProjectPkg: string;
   let realBin: string;
+  let theirs: string | null;
   try {
     // load-on-demand: only a delegated call reads the manifest of the project.
     const { z } = await loadOnDemand(() => import('zod'));
     const delegatedPackageManifestSchema = z.looseObject({
       name: z.string(),
+      version: z.string().optional(),
       bin: z.record(z.string(), z.string()).optional(),
     });
     realProjectPkg = await realpath(path.dirname(manifestPath));
@@ -228,6 +249,10 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
     if (!parsed.success || parsed.data.name !== 'stitchdevkit' || !binRel) {
       return { delegated: false };
     }
+    theirs = releaseIn(parsed.data.version ?? '');
+    const since = WorkspaceCommandSince[input.subcommand];
+    if (since !== undefined && theirs !== null && Bun.semver.order(theirs, since) < 0)
+      return { delegated: false };
     const candidate = path.resolve(realProjectPkg, binRel);
     await lstat(candidate);
     realBin = await realpath(candidate);
@@ -245,10 +270,22 @@ export async function tryDelegateCompiledToProjectDevkit(input: {
   const [
     { ambientEnvironmentWithoutInspector, signalExitStatus },
     { runTerminalCommand, TerminalCommandSignal },
+    { devkitVersion },
   ] = await Promise.all([
     loadOnDemand(() => import('../../../src/command.ts')),
     loadOnDemand(() => import('../../../src/terminal-command.ts')),
+    loadOnDemand(() => import('../../../src/devkit-version.ts')),
   ]);
+  const own = releaseIn(devkitVersion());
+  if (
+    ProjectWorkspaceCommands.has(input.subcommand) &&
+    theirs !== null &&
+    own !== null &&
+    Bun.semver.order(theirs, own) < 0
+  )
+    input.stderr(
+      `→ devkit ${input.subcommand} runs as DevKit ${theirs} of this project; this machine has ${own}, whose newer rules and fixes come with an update of the project\n`,
+    );
   try {
     const exitCode = await runTerminalCommand({
       argv: [bunExecutable, '--no-env-file', realBin, input.subcommand, ...input.args],
@@ -344,10 +381,6 @@ export async function tryDelegatePackageBinToMachineDevkit(input: {
 /** The commands of the machine's line for run places. */
 const RunLineCommands: ReadonlySet<string> = new Set(['run', 'queue']);
 
-/** The release a DevKit names itself by; a build made before that release counts as the release. */
-const releaseIn = (text: string): string | null =>
-  /\d+\.\d+\.\d+/u.exec(text)?.[0] ?? null;
-
 /**
  * Give a command of the run line to the `devkit` of the machine, in place of this process.
  *
@@ -365,6 +398,8 @@ export async function becomeMachineRunLine(input: {
   const env = Bun.env;
   if (!RunLineCommands.has(input.subcommand)) return;
   if (env[NODE_RUN_ENVIRONMENT] || env[NODE_RUN_QUEUE_ENVIRONMENT]) return;
+  /* A run that slept stands in the line already, and would lose its place with the files it holds. */
+  if (env[RUN_REST_ENVIRONMENT]) return;
   const machine = await machineDevkitBehindPackage(env);
   if (machine === null) return;
   // load-on-demand: only a project's DevKit on a machine with its own asks which is newer.

@@ -18,3 +18,14 @@ export const RESIDENT_RUNTIME_ENVIRONMENT: Readonly<Record<string, string>> = {
   BUN_GC_TIMER_DISABLE: '1',
   MIMALLOC_SCAVENGER: '0',
 };
+
+/**
+ * Take the switches out of the environment once this process has read them: they fit a reader that lives for
+ * weeks, and a program it starts does a job and ends.
+ */
+export function forgetResidentRuntimeEnvironment(
+  environment: Record<string, string | undefined>,
+): void {
+  for (const [name, value] of Object.entries(RESIDENT_RUNTIME_ENVIRONMENT))
+    if (environment[name] === value) delete environment[name];
+}

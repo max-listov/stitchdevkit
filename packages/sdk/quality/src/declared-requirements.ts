@@ -2,6 +2,7 @@ import {
   dayBefore,
   namedFields,
   namedRoles,
+  namedSections,
   namedShape,
 } from './declared-requirements-shapes.ts';
 import { readPassport } from './passport.ts';
@@ -157,6 +158,8 @@ export function portableDeclaration(declaration: Passport | null): {
   rules: {
     requiredFields?: NonNullable<Passport['rules']>['requiredFields'];
     requiredParticipantRoles?: NonNullable<Passport['rules']>['requiredParticipantRoles'];
+    requiredSections?: NonNullable<Passport['rules']>['requiredSections'];
+    vocabulary?: NonNullable<Passport['rules']>['vocabulary'];
   };
 } {
   const rules = declaration?.rules;
@@ -168,6 +171,9 @@ export function portableDeclaration(declaration: Passport | null): {
       ...(rules?.requiredParticipantRoles
         ? { requiredParticipantRoles: rules.requiredParticipantRoles }
         : {}),
+      ...(rules?.requiredSections
+        ? { requiredSections: rules.requiredSections, vocabulary: rules.vocabulary }
+        : {}),
     },
   };
 }
@@ -178,6 +184,7 @@ export async function inspectDeclaredRequirements(
   const declaration = await readPassport(root);
   const declaredFields = declaration?.rules?.requiredFields ?? [];
   const declaredRoles = declaration?.rules?.requiredParticipantRoles ?? [];
+  const declaredSections = declaration?.rules?.requiredSections ?? [];
   /*
    * A canonical passport adds only what goes beyond the suite — `backlog --write` removes copies
    * of `SUITE_TASK_REQUIREMENTS`. When a repository declares a passport with no extra rules, the
@@ -185,7 +192,10 @@ export async function inspectDeclaredRequirements(
    * that nothing is required.
    */
   const fields =
-    declaration !== null && declaredFields.length === 0 && declaredRoles.length === 0
+    declaration !== null &&
+    declaredFields.length === 0 &&
+    declaredRoles.length === 0 &&
+    declaredSections.length === 0
       ? SUITE_TASK_REQUIREMENTS
       : declaredFields;
   const portable = portableDeclaration(declaration);
@@ -330,6 +340,27 @@ export async function inspectDeclaredRequirements(
       namedTheDayBefore: [],
       failure: failure?.message ?? null,
       unexamined: failure?.unexamined ?? false,
+    });
+  }
+  for (const { section, since, stages } of declaredSections) {
+    const seen = (day: string) =>
+      namedSections({ declarationText, day, stage: stages?.[0] ?? 'inbox', section });
+    const boundary = await seen(since.slice(0, 10));
+    const earlier = await seen(dayBefore(since));
+    const outcome = requirementFailure({
+      field: section,
+      day: since.slice(0, 10),
+      dayBefore: dayBefore(since),
+      boundary,
+      earlier,
+    });
+    outcomes.push({
+      field: `section ${section}`,
+      since,
+      named: boundary.named,
+      namedTheDayBefore: earlier.named,
+      failure: outcome?.message ?? null,
+      unexamined: outcome?.unexamined ?? false,
     });
   }
   return {

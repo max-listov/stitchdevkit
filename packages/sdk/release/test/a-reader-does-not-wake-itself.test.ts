@@ -1,13 +1,51 @@
 import { expect, test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { createNodeEventIndexer } from '../src/node/events/indexer.ts';
 import { watchEventInputs } from '../src/node/events/input-watch.ts';
+import { createNodeEventJournal } from '../src/node/events/journal.ts';
 import { runAdmissionsFile } from '../src/run/admission-registry.ts';
 import { runArrivalsFile } from '../src/run/queue-arrivals.ts';
 
 const tempRoot = temporaryRoots();
+
+test('inputs that change all the time are read once a second, and the last change is taken in', async () => {
+  const stateRoot = await tempRoot('event-indexer-');
+  const catalog = path.join(stateRoot, 'catalog.json');
+  await writeFile(catalog, '0');
+  const seen: string[] = [];
+  const journal = createNodeEventJournal({ stateRoot });
+  const indexer = createNodeEventIndexer({
+    stateRoot,
+    runSource: null,
+    gateIndexDir: path.join(stateRoot, 'gate'),
+    publicationRoot: path.join(stateRoot, 'publications'),
+    journal: {
+      ...journal,
+      readWatermarks: async () => {
+        seen.push(await readFile(catalog, 'utf8'));
+        return await journal.readWatermarks();
+      },
+    },
+  });
+  indexer.start();
+  try {
+    const began = performance.now();
+    for (let change = 1; change <= 100; change += 1) {
+      await writeFile(catalog, String(change));
+      // sleeps: the changes come one after another for more than a second, as from a line of waiting runs.
+      await Bun.sleep(15);
+    }
+    await until(() => seen.at(-1) === '100', 9_000);
+    const seconds = (performance.now() - began) / 1_000;
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.length).toBeLessThanOrEqual(Math.ceil(seconds) + 1);
+  } finally {
+    await indexer.close();
+  }
+});
 
 test('the event reader wakes on source commits, never on the locks it takes itself', async () => {
   const root = await tempRoot('event-reader-');
@@ -23,7 +61,7 @@ test('the event reader wakes on source commits, never on the locks it takes itse
     onChange: (file) => changes.add(file),
   });
   try {
-    inputs.followQueue(account);
+    await inputs.follow({ queue: account, journals: [] });
     const commits = [
       path.join(stateRoot, 'catalog.json'),
       path.join(releases, 'index.json'),

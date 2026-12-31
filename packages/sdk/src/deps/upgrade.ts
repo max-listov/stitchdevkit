@@ -19,6 +19,7 @@ import {
 } from '../command.ts';
 import { orNullWhenAbsent } from '../fs-presence.ts';
 import { programNameOf } from '../process-names.ts';
+import { withSharedUmask } from '../shared-umask.ts';
 import { readVendoredArchives } from '../vendored-archives.ts';
 import { planBiomeSchemaSync, writeBiomeSchemaUpdates } from './biome-schema-sync.ts';
 import type { Environment } from './config-values.ts';
@@ -243,7 +244,10 @@ async function installAndVerify(input: {
   const { root, runCommand } = input;
   const bun = resolveBunExecutable();
   const cwd = root.installRoot;
-  requireExitZero(await runCommand({ argv: [bun, 'install'], cwd }), 'bun install');
+  requireExitZero(
+    await withSharedUmask(() => runCommand({ argv: [bun, 'install'], cwd })),
+    'bun install',
+  );
   const refreshed = [
     ...new Set(
       input.plan.changes

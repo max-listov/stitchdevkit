@@ -1,12 +1,16 @@
 import { programNameOf } from '../../../src/process-names.ts';
 import type { OutsideQueuePolicy } from '../node/settings/contract.ts';
 import { sampleNodeLoad } from '../node/update/load-budget.ts';
-import { listProcessColumns } from '../node/update/process-table.ts';
 import {
   COMMAND_CHARACTERS,
   NAMED_PROCESSES,
   type OutsideQueueFinding,
 } from './outside-queue.ts';
+import {
+  type CommandRow,
+  commandRowsReader,
+  parseCommandRows,
+} from './outside-queue-rows.ts';
 
 /** A compiler lives for seconds: the table is read this often, so that one is seen before it ends. */
 const SAMPLE_INTERVAL_MS = 1000;
@@ -47,50 +51,19 @@ const GRADLE_DAEMON = /\sorg\.(?:gradle\.launcher\.daemon|jetbrains\.kotlin\.dae
 const GRADLE_CLIENT =
   /\s(?:-classpath|-cp|-jar)\s\S*gradle-(?:wrapper|launcher|gradle-cli)\S*\.jar|\sorg\.gradle\.(?:wrapper\.GradleWrapperMain|launcher\.GradleMain)/;
 
-interface ProcessRow {
-  pid: number;
-  parent: number;
-  group: number;
-  memoryBytes: number;
-  cpuSeconds: number;
-  command: string;
-}
-
-const PROCESS_COLUMNS = 'pid=,ppid=,pgid=,rss=,time=,args=';
-
-/** `[[days-]hours:]minutes:seconds[.hundredths]`, the forms of `ps` on macOS and Linux. */
-function cpuSeconds(time: string): number {
-  const [days, clock] = time.includes('-') ? time.split('-') : ['0', time];
-  return (
-    (clock ?? '').split(':').reduce((total, part) => total * 60 + Number(part), 0) +
-    Number(days) * 86_400
-  );
-}
-
-function processRows(listing: string): Map<number, ProcessRow> {
-  const rows = new Map<number, ProcessRow>();
-  for (const line of listing.split('\n')) {
-    const match =
-      /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+((?:\d+-)?[\d:]+(?:\.\d+)?)\s+(\S.*)$/.exec(
-        line,
-      );
-    if (!match?.[5] || !match[6]) continue;
-    const pid = Number(match[1]);
-    rows.set(pid, {
-      pid,
-      parent: Number(match[2]),
-      group: Number(match[3]),
-      memoryBytes: Number(match[4]) * 1024,
-      cpuSeconds: cpuSeconds(match[5]),
-      command: match[6],
-    });
-  }
-  return rows;
-}
-
 function programName(word: string | undefined): string {
   return programNameOf(word ?? '').replace(/\.[cm]?[jt]s$/, '');
 }
+
+/** The kernel keeps this many characters of a program name of another account. */
+const SHORT_NAME_CHARACTERS = 15;
+
+/** Whether a program of this name builds under some command line. */
+export const mayBuild = (program: string): boolean =>
+  program === 'java' ||
+  INTERPRETERS.has(program) ||
+  program in BUILD_SUBCOMMANDS ||
+  [...BUILD_PROGRAMS].some((name) => name.slice(0, SHORT_NAME_CHARACTERS) === program);
 
 /** Whether a command line is a build or a test run; its CPU decides whether it is a heavy one. */
 export function isBuildCommand(command: string): boolean {
@@ -128,7 +101,7 @@ function roleAbove(command: string): 'named' | 'carried' | null {
 }
 
 /** Each process that builds, by the command that started the build. */
-function buildRoots(rows: ReadonlyMap<number, ProcessRow>, queued: ReadonlySet<number>) {
+function buildRoots(rows: ReadonlyMap<number, CommandRow>, queued: ReadonlySet<number>) {
   const roots = new Set<number>();
   for (const row of rows.values()) {
     if (queued.has(row.pid) || !isBuildCommand(row.command)) continue;
@@ -149,7 +122,7 @@ function buildRoots(rows: ReadonlyMap<number, ProcessRow>, queued: ReadonlySet<n
 
 /** The nearest process of `among` at or above `pid`, or `null`. */
 function nearestAbove(
-  rows: ReadonlyMap<number, ProcessRow>,
+  rows: ReadonlyMap<number, CommandRow>,
   pid: number,
   among: ReadonlySet<number>,
 ): number | null {
@@ -166,7 +139,7 @@ function nearestAbove(
  * and what left the holder's tree but stayed in a process group the holder's tree opened.
  */
 function addQueued(
-  rows: ReadonlyMap<number, ProcessRow>,
+  rows: ReadonlyMap<number, CommandRow>,
   holders: ReadonlySet<number>,
   queued: Set<number>,
 ): void {
@@ -187,7 +160,7 @@ function addQueued(
  * to be seen, it is named like any other build.
  */
 function addQueuedDaemons(
-  rows: ReadonlyMap<number, ProcessRow>,
+  rows: ReadonlyMap<number, CommandRow>,
   queued: Set<number>,
 ): void {
   const clients = [...rows.values()].filter(
@@ -231,13 +204,17 @@ export async function measureBuildsOutsideQueue(input: {
   /** The processes that hold a run place now. */
   holders: () => Promise<readonly number[]>;
   signal?: AbortSignal;
+  /** What a test replaces: the listing of `ps`. */
   list?: () => Promise<string>;
   wait?: (milliseconds: number) => Promise<void>;
   clock?: () => number;
   /** Runnable threads per core; the machine's own load average unless a test stands in for it. */
   loadPerCpu?: () => number;
 }): Promise<OutsideQueueFinding[]> {
-  const list = input.list ?? (() => listProcessColumns(PROCESS_COLUMNS, input.signal));
+  const { list, signal } = input;
+  const readRows = list
+    ? async () => parseCommandRows(await list())
+    : await commandRowsReader({ mayBuild, ...(signal ? { signal } : {}) });
   const clock = input.clock ?? (() => performance.now());
   const queued = new Set<number>();
   const builds = new Map<
@@ -246,7 +223,7 @@ export async function measureBuildsOutsideQueue(input: {
   >();
   const read = async () => {
     /* The holders after the table: a run admitted between the two reads is then known as one. */
-    const rows = processRows(await list());
+    const rows = await readRows();
     addQueued(rows, new Set(await input.holders()), queued);
     return rows;
   };

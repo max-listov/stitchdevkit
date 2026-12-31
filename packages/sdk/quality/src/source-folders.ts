@@ -3,7 +3,13 @@
  * root: the check reads them from Git, and the gate asks whether a changed file is its business.
  */
 
-const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'build', '.next', 'generated']);
+/** Read by no scan wherever it lies: somebody else's code, or code a program wrote. */
+const NOT_OURS = new Set(['node_modules', 'generated']);
+/**
+ * What build output is usually called. The name decides only where there is no Git to ask: in a
+ * repository output is what Git ignores, and `src/build/` is source like any other folder.
+ */
+const BUILD_OUTPUT = new Set(['dist', 'build', '.next']);
 /** TypeScript somebody wrote: a declaration file describes code that is elsewhere. */
 export const ORIGINAL_SOURCE = /(?<!\.d)\.(?:ts|tsx)$/;
 
@@ -14,14 +20,14 @@ export interface SourceDeclaration {
   readonly outside: readonly string[];
 }
 
-/** Whether a directory of this name is read by no scan (dependencies, build output). */
+/** Whether a walk of a tree without Git passes a directory of this name over. */
 export function isSkippedDirectory(name: string): boolean {
-  return SKIP_DIRECTORIES.has(name);
+  return NOT_OURS.has(name) || BUILD_OUTPUT.has(name);
 }
 
-/** Whether a root-relative path lies in a directory no scan reads. */
+/** Whether a path Git lists, relative to the root, lies in a directory no scan reads. */
 export function inSkippedDirectory(relative: string): boolean {
-  return relative.split('/').some(isSkippedDirectory);
+  return relative.split('/').some((segment) => NOT_OURS.has(segment));
 }
 
 export function isUnder(file: string, folder: string): boolean {

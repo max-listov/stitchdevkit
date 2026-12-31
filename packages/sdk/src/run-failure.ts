@@ -16,6 +16,7 @@ import {
 } from './run-progress-files.ts';
 import { isHostRunProgressRoot, refusesRealNodeRoot } from './run-progress-store.ts';
 import { recordRun, runTimeSteps, type StartedRun } from './run-record.ts';
+import { describeFlake } from './run-same-files.ts';
 import {
   describeRunTime,
   describeUndeclaredResource,
@@ -205,7 +206,7 @@ async function plannedRun(run: UnplannedRun) {
   // tolerates: a progress record that cannot be read is its reader's to refuse; the run is kept without steps.
   const progress = await findRunProgress(run.root, run).catch(() => null);
   if (progress === null) return null;
-  const { id, label, project, kind, steps, failedStep } = progress;
+  const { id, label, project, kind, steps, failedStep, status } = progress;
   /* The place knows who started the run; its plan had the name from it and must not lose it. */
   if (run.actor !== null)
     // tolerates: the name is written again at the next look, a few seconds later.
@@ -215,7 +216,12 @@ async function plannedRun(run: UnplannedRun) {
   return {
     steps: runTimeSteps(steps),
     failedStep,
-    ...(id === run.id ? {} : { as: { id, label, project, kind } }),
+    ...(id !== run.id || run.parentId !== null
+      ? { as: { id, label, project, kind } }
+      : {}),
+    ...(id === run.id && (status === 'passed' || status === 'failed')
+      ? { ended: status }
+      : {}),
   };
 }
 
@@ -251,6 +257,8 @@ export async function tellingFailure<T>(
     if (status === 'failed') await recordUnplannedFailure(run, report);
     const line = kept === null ? null : describeRunTime(kept.runs, run.id);
     if (line !== null) report(`→ ${line}`);
+    const flake = kept === null ? null : describeFlake(kept.runs, run.id);
+    if (flake !== null) report(`→ ${flake}`);
   };
   try {
     const value = await work();

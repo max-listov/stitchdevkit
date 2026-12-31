@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { LOCAL_API_VERSION, type StreamItem, type WireFeed } from '@stitchwire/client';
 import { z } from 'zod';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
 import { observeNodeWorktree } from '../src/node/observation/wire-client.ts';
 import type { WorktreeFrame } from '../src/node/worktree/observer.ts';
+import {
+  replayedServiceStream,
+  serviceStreamBlock,
+} from './fixtures/replayed-service-stream.ts';
 
 const SHA = 'f'.repeat(40);
 
@@ -39,74 +42,6 @@ function frame(seq: number, reason: 'opened' | 'changed'): WorktreeFrame {
   };
 }
 
-/** One SSE block carrying whatever the transport puts in it. */
-function block(envelope: unknown): string {
-  return `data: ${JSON.stringify(envelope)}\n\n`;
-}
-
-/**
- * A client whose `stream` replays the blocks a node would have written.
- *
- * The shape under test is the reader, so the transport is the one thing faked:
- * the framing, the envelope and the item schema are all this package's, and every
- * one of them was being restated by a consumer that had no ready client.
- */
-type StreamingClient = Parameters<typeof observeNodeWorktree>[0]['client'];
-
-function client(blocks: readonly string[]): {
-  transport: StreamingClient;
-  calls: unknown[];
-} {
-  const calls: unknown[] = [];
-  const transport: StreamingClient = {
-    invokeService: () => {
-      throw new Error('a stream operation must not go through invokeService');
-    },
-    stream: (request) => {
-      calls.push(request);
-      let index = 0;
-      const done: IteratorResult<StreamItem> = { done: true, value: undefined };
-      const feed: WireFeed<StreamItem> = {
-        next: async () => {
-          const value = blocks[index];
-          index += 1;
-          if (value === undefined) return done;
-          const data = new TextEncoder().encode(value);
-          return {
-            done: false,
-            value: {
-              kind: 'chunk',
-              /*
-               * The protocol frame is carried as well as the bytes, because the
-               * reader under test is handed a real item and not a convenient
-               * half of one: a fake that omits it would typecheck only while
-               * nothing in the path looks at it.
-               */
-              frame: {
-                v: LOCAL_API_VERSION,
-                streamId: '80000000-0000-4000-8000-000000000008',
-                from: 'example-node',
-                seq: index,
-                channel: 'data',
-                encoding: 'base64',
-                data: Buffer.from(data).toString('base64'),
-                bytes: data.byteLength,
-                cursor: null,
-              },
-              data,
-            },
-          };
-        },
-        return: async () => done,
-        close: () => undefined,
-        [Symbol.asyncIterator]: () => feed,
-      };
-      return feed;
-    },
-  };
-  return { transport, calls };
-}
-
 async function collect(frames: AsyncGenerator<WorktreeFrame>): Promise<WorktreeFrame[]> {
   const received: WorktreeFrame[] = [];
   for await (const value of frames) received.push(value);
@@ -116,9 +51,9 @@ async function collect(frames: AsyncGenerator<WorktreeFrame>): Promise<WorktreeF
 describe('a worktree stream a consumer need not assemble', () => {
   test('a typed watcher failure is not a successful stream end', async () => {
     const observation = observeNodeWorktree({
-      client: client([
-        block({ type: 'data', data: frame(1, 'opened') }),
-        block({
+      client: replayedServiceStream([
+        serviceStreamBlock({ type: 'data', data: frame(1, 'opened') }),
+        serviceStreamBlock({
           type: 'error',
           error: { code: 'WORKTREE_WATCH_UNAVAILABLE', message: 'unavailable' },
         }),
@@ -131,10 +66,10 @@ describe('a worktree stream a consumer need not assemble', () => {
     );
   });
   test('frames arrive parsed, and the declared operation is the one asked for', async () => {
-    const fake = client([
-      block({ type: 'data', data: frame(1, 'opened') }),
-      block({ type: 'data', data: frame(2, 'changed') }),
-      block({ type: 'end' }),
+    const fake = replayedServiceStream([
+      serviceStreamBlock({ type: 'data', data: frame(1, 'opened') }),
+      serviceStreamBlock({ type: 'data', data: frame(2, 'changed') }),
+      serviceStreamBlock({ type: 'end' }),
     ]);
     const observation = observeNodeWorktree({
       client: fake.transport,
@@ -165,12 +100,12 @@ describe('a worktree stream a consumer need not assemble', () => {
      * every five seconds, which is exactly as often as the node sends one.
      */
     const observation = observeNodeWorktree({
-      client: client([
-        block({ type: 'data', data: frame(1, 'opened') }),
+      client: replayedServiceStream([
+        serviceStreamBlock({ type: 'data', data: frame(1, 'opened') }),
         ': heartbeat\n\n',
         'data:\n\n',
-        block({ type: 'data', data: frame(2, 'changed') }),
-        block({ type: 'end' }),
+        serviceStreamBlock({ type: 'data', data: frame(2, 'changed') }),
+        serviceStreamBlock({ type: 'end' }),
       ]).transport,
       target: 'example-node',
       root: '/srv/example',
@@ -180,10 +115,10 @@ describe('a worktree stream a consumer need not assemble', () => {
 
   test('nothing is yielded after the end, whatever follows it', async () => {
     const observation = observeNodeWorktree({
-      client: client([
-        block({ type: 'data', data: frame(1, 'opened') }),
-        block({ type: 'end' }),
-        block({ type: 'data', data: frame(2, 'changed') }),
+      client: replayedServiceStream([
+        serviceStreamBlock({ type: 'data', data: frame(1, 'opened') }),
+        serviceStreamBlock({ type: 'end' }),
+        serviceStreamBlock({ type: 'data', data: frame(2, 'changed') }),
       ]).transport,
       target: 'example-node',
       root: '/srv/example',
@@ -193,8 +128,9 @@ describe('a worktree stream a consumer need not assemble', () => {
 
   test('a frame that does not match the declared shape is refused, not passed on', async () => {
     const observation = observeNodeWorktree({
-      client: client([block({ type: 'data', data: { schema: 'something-else' } })])
-        .transport,
+      client: replayedServiceStream([
+        serviceStreamBlock({ type: 'data', data: { schema: 'something-else' } }),
+      ]).transport,
       target: 'example-node',
       root: '/srv/example',
     });

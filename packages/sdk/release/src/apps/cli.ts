@@ -10,7 +10,7 @@ import { terminalCapabilities } from '../terminal/terminal-presentation.ts';
 import type { AppsCommandContext } from './command-context.ts';
 import type { AppsUnitController } from './console-control.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
-import type { AppsReleaseEntry } from './console-releases.ts';
+import type { AppsReleaseEntry, WatchLocalReleases } from './console-releases.ts';
 import type { AppsNodeActivity } from './console-telemetry.ts';
 import type { DeploymentRootCommandLocation } from './deployment-root-commands.ts';
 import type { AppsResidentCall } from './resident-authority.ts';
@@ -90,6 +90,12 @@ async function loadAppsCommandsForSubcommand(input: {
     );
     return appsDeploymentEvidenceCommand();
   }
+  if (subcommand === 'deployment-release') {
+    const { appsDeploymentReleaseCommand } = await loadOnDemand(
+      () => import('./deployment-release-command.ts'),
+    );
+    return appsDeploymentReleaseCommand();
+  }
   if (subcommand && DEPLOYMENT_FACTS_COMMANDS.has(subcommand)) {
     const { appsDeploymentFactsCommands } = await loadOnDemand(
       () => import('./deployment-facts-commands.ts'),
@@ -143,6 +149,7 @@ async function loadAppsCommandsForSubcommand(input: {
     { appsDeploymentFactsCommands },
     { appsDeploymentEvidenceCommand },
     { appsDeploymentLauncherCommand },
+    { appsDeploymentReleaseCommand },
     { appsDeploymentNodeCommands },
     { appsDeploymentHistoryCommands },
     { appsDeploymentRootCommands },
@@ -156,6 +163,7 @@ async function loadAppsCommandsForSubcommand(input: {
     loadOnDemand(() => import('./deployment-facts-commands.ts')),
     loadOnDemand(() => import('./deployment-evidence-command.ts')),
     loadOnDemand(() => import('./deployment-launcher-command.ts')),
+    loadOnDemand(() => import('./deployment-release-command.ts')),
     loadOnDemand(() => import('./deployment-node-commands.ts')),
     loadOnDemand(() => import('./deployment-history-commands.ts')),
     loadOnDemand(() => import('./deployment-root-commands.ts')),
@@ -168,6 +176,7 @@ async function loadAppsCommandsForSubcommand(input: {
     ...appsDeploymentFactsCommands(),
     ...appsDeploymentEvidenceCommand(),
     ...appsDeploymentLauncherCommand(),
+    ...appsDeploymentReleaseCommand(),
     ...appsDeploymentNodeCommands(),
     ...appsDeploymentHistoryCommands(),
     ...appsDeploymentRootCommands(input.deploymentRootLocation),
@@ -208,6 +217,7 @@ export async function runHostAppsCli(input: {
     activity?: AppsNodeActivity,
   ) => Promise<ReadonlyMap<string, readonly string[]>>;
   readLocalReleases?: (localNodeId: string) => Promise<readonly AppsReleaseEntry[]>;
+  watchLocalReleases?: WatchLocalReleases;
   /** The state root the port commands read and write; the installed command reads its profile. */
   portStateRoot?: () => Promise<string>;
   /** The nginx configuration `ports-reconcile` reads; the installed command asks `nginx -T`. */
@@ -309,6 +319,15 @@ export async function runHostAppsCli(input: {
             await loadOnDemand(() => import('./console-releases.ts'))
           ).readLocalReleaseEntries(localNodeId)
       : undefined);
+  // load-on-demand: only the console shows releases, and every other command starts without the history.
+  const watchLocalReleases =
+    input.watchLocalReleases ??
+    (useLiveTelemetry
+      ? async (changed: () => void) =>
+          (await loadOnDemand(() => import('./console-releases.ts'))).watchLocalReleases(
+            changed,
+          )
+      : undefined);
   const context: AppsCommandContext = {
     ...input,
     write,
@@ -318,6 +337,7 @@ export async function runHostAppsCli(input: {
     ...(peerFetcher ? { peerFetcher } : {}),
     ...(readLocalDomains ? { readLocalDomains } : {}),
     ...(readLocalReleases ? { readLocalReleases } : {}),
+    ...(watchLocalReleases ? { watchLocalReleases } : {}),
   };
   const commands = await loadAppsCommandsForSubcommand({
     subcommand: input.args[0],
@@ -358,6 +378,9 @@ export async function runHostAppsCli(input: {
       positionals: ['projectId', 'deploymentId', 'environment'],
     },
     'deployment-superseded': {
+      positionals: ['projectId', 'deploymentId', 'environment'],
+    },
+    'deployment-release': {
       positionals: ['projectId', 'deploymentId', 'environment'],
     },
     'deployment-launcher': {

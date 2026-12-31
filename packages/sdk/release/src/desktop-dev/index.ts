@@ -7,6 +7,7 @@
  */
 
 export { errnoCodeOf } from '../../../src/os-errno.ts';
+export { parseCpuTimeMs } from '../system/ps-time.ts';
 
 export {
   type AppProcess,
@@ -251,7 +252,6 @@ export {
   type HttpProbeOptions,
   httpAnswers,
   httpProbeDevServer,
-  parseCpuTimeMs,
   parseProcessTreeCpu,
   readProcessTreeCpu,
   signalProcessList,

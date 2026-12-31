@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { readBoundedRegularFile } from './bounded-file.ts';
+import { INSTALLED_PACKAGE_FILE } from './file-snapshot.ts';
 import {
   PACKAGE_IMPORT_INVENTORY,
   type PackageImportInventory,
@@ -26,9 +27,13 @@ export async function readPackageImportInventory(
     text = await readBoundedRegularFile(
       path.join(packageRoot, PACKAGE_IMPORT_INVENTORY),
       INVENTORY_MAX_BYTES,
+      INSTALLED_PACKAGE_FILE,
     );
   } catch (cause) {
-    throw new Error('devkit-package-import-inventory-unavailable', { cause });
+    throw new Error(
+      `devkit-package-import-inventory-unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
+      { cause },
+    );
   }
   const inventory = PackageImportInventorySchema.parse(JSON.parse(text));
   const declared = new Set([

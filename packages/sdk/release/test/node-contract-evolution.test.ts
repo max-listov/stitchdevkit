@@ -338,6 +338,7 @@ function sampleSections() {
           },
           raised: null,
           shortPlace: false,
+          resourcePlace: false,
           usualMs: null,
           outOfTurn: null,
         },

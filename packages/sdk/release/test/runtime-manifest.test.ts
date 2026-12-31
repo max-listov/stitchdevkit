@@ -5,8 +5,8 @@ import path from 'node:path';
 import { canonicalJson } from 'stitchdevkit';
 import { git } from '../../../../test/fixtures/git.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
+import { ActiveRuntimeManifestSetSchema } from '../src/contract/active-runtime-manifest.ts';
 import {
-  ActiveRuntimeManifestSetSchema,
   type ProductionRuntimeManifestDeclaration,
   ProductionRuntimeManifestDeclarationSchema,
   ProductionRuntimeManifestSchema,

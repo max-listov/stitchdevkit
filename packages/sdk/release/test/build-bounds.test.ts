@@ -4,15 +4,17 @@ import path from 'node:path';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {
-  BUILD_BOUND_VOCABULARY,
   boundedBuildCommand,
   createDefaultBuildBoundProbe,
-  DEFAULT_HERMETIC_BUILD_BOUNDS,
   describeBuildBoundResolution,
   NETWORK_DENIAL_COMMAND,
   resolveBuildBounds,
   unboundedBuildClasses,
 } from '../src/build/build-bounds.ts';
+import {
+  BUILD_BOUND_VOCABULARY,
+  DEFAULT_HERMETIC_BUILD_BOUNDS,
+} from '../src/build/build-bounds-contract.ts';
 import {
   assertDeclaredBuildInputs,
   describeBuildInputVerdict,

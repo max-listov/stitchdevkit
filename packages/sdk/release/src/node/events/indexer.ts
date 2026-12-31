@@ -18,7 +18,12 @@ import type {
   NodeEventJournal,
   NodeEventWatermarks,
 } from './journal.ts';
-import { indexPauseSource, indexRunSource, type RunEventSource } from './run-sources.ts';
+import {
+  indexPauseSource,
+  indexRunSource,
+  type Missed,
+  type RunEventSource,
+} from './run-sources.ts';
 
 interface NodeEventIndexerOptions {
   readonly journal: NodeEventJournal;
@@ -33,7 +38,11 @@ interface NodeEventIndexerOptions {
   }) => Promise<NodeReleaseObservationPage>;
   /** Brings the history of releases up with the journals this pass reads too. */
   readonly followReleases?: () => Promise<unknown>;
-  readonly pollIntervalMs?: number;
+  /** The roots of the journals that deployments of this machine are written into, as they stand now. */
+  readonly journals?: () => Promise<readonly string[]>;
+  /** What a test shortens: the time between two passes, and between two looks at the runs that work. */
+  readonly leastPauseMs?: number;
+  readonly lookAtRunsMs?: number;
   readonly now?: () => Date;
 }
 
@@ -136,6 +145,7 @@ async function indexObservationSource(
   readObservations: NodeEventIndexerOptions['readObservations'],
   watermarks: NodeEventWatermarks,
   pending: AppendNodeEventInput[],
+  missed: Missed,
 ): Promise<string | null> {
   if (!readObservations) return watermarks.observationCursor;
   let cursor = watermarks.observationCursor;
@@ -168,7 +178,8 @@ async function indexObservationSource(
     }
     return page.nextCursor ?? cursor;
   } catch {
-    // tolerates: transient observation index error leaves watermark untouched for retry on next tick.
+    // tolerates: transient observation index error leaves watermark untouched, and a pass is owed.
+    missed();
     return cursor;
   }
 }
@@ -177,6 +188,7 @@ async function indexGateSource(
   gateDir: string,
   watermarks: NodeEventWatermarks,
   pending: AppendNodeEventInput[],
+  missed: Missed,
 ): Promise<Record<string, string>> {
   try {
     const entries = await readNodeGateIndex(gateDir);
@@ -200,7 +212,8 @@ async function indexGateSource(
     }
     return nextRecorded;
   } catch {
-    // tolerates: unreadable gate index leaves gate watermarks unchanged for next scan.
+    // tolerates: unreadable gate index leaves gate watermarks unchanged, and a pass is owed.
+    missed();
     return watermarks.gateRecorded;
   }
 }
@@ -271,30 +284,51 @@ async function publicationHead(publicationRoot: string): Promise<string> {
 /**
  * Single-writer source indexer for the resident node read service.
  *
- * Watches node state directories (`failure-events/`, `node-release-observation/`, run admissions,
- * stand pauses, `gate-index/`) and appends lightweight index events with `ref` pointers into
- * `NodeEventJournal`. Persists progress in `watermarks.json` so restarts neither lose nor
- * duplicate already-indexed records.
+ * It is woken by what others write (`input-watch.ts`) and appends lightweight index events with `ref` pointers
+ * into `NodeEventJournal`. While nothing changes it does nothing. Progress lies in `watermarks.json`, and the
+ * first pass reads what was written while the service was down, so a restart neither loses nor duplicates a record.
  */
-const ACTIVE_POLL_INTERVAL_MS = 2_000;
-const IDLE_POLL_INTERVAL_MS = 10_000;
+/** The least time between two passes however often the inputs change: a pass over a long queue takes 30 ms. */
+const LEAST_PAUSE_MS = 1_000;
+/** A run that was killed writes nothing, so while one works the node is asked whether it still does. */
+const LOOK_AT_RUNS_MS = 15_000;
+/** A pass that could not read a source is owed again, each time later. */
+const FIRST_RETRY_MS = 2_000;
+const LONGEST_RETRY_MS = 60_000;
 
 export function createNodeEventIndexer(
   options: NodeEventIndexerOptions,
 ): NodeEventIndexer {
   const now = options.now ?? (() => new Date());
-  const activePollMs = options.pollIntervalMs ?? ACTIVE_POLL_INTERVAL_MS;
-  const idlePollMs = options.pollIntervalMs ?? IDLE_POLL_INTERVAL_MS;
   const gateDir = options.gateIndexDir ?? gateFreshnessIndexDir(options.stateRoot);
   const publicationRoot =
     options.publicationRoot ?? hostAppsPlatformPaths({}).publicationRoot;
   let running = false;
-  let hasLiveActivity = false;
+  const leastPauseMs = options.leastPauseMs ?? LEAST_PAUSE_MS;
+  let hasRuns = false;
+  /* A source that could not be read in the last pass. */
+  let hasMissed = false;
+  let retryMs = FIRST_RETRY_MS;
+  let queue: string | null = null;
+  const missed = (): void => {
+    hasMissed = true;
+  };
+  let endedAt = Number.NEGATIVE_INFINITY;
+  /* A change a pass may have read past already: the next pass takes it in. */
+  let hasChangedMeanwhile = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inputs: ReturnType<typeof watchEventInputs> | undefined;
   let inFlight: Promise<number> | null = null;
 
+  /** Before anything is read, so a change that comes while the pass reads is one more pass. */
+  async function follow(): Promise<void> {
+    await inputs?.follow({ queue, journals: (await options.journals?.()) ?? [] });
+  }
+
   async function runSync(): Promise<number> {
+    hasMissed = false;
+    // tolerates: an unreadable catalog, or a machine with no watch left to give; the pass is owed again.
+    await follow().catch(missed);
     const watermarks = await options.journal.readWatermarks();
     const pending: AppendNodeEventInput[] = [];
 
@@ -312,21 +346,28 @@ export function createNodeEventIndexer(
       options.readObservations,
       watermarks,
       pending,
+      missed,
     );
     const { activeRunIds, queuedRunIds, runArrivalCursor } = await indexRunSource(
       options.runSource,
       now,
       watermarks,
       pending,
-      (root) => inputs?.followQueue(root),
+      (root) => {
+        if (root === queue) return;
+        queue = root;
+        hasChangedMeanwhile = true;
+      },
+      missed,
     );
     const pausedUnits = await indexPauseSource(
       options.runSource,
       now,
       watermarks,
       pending,
+      missed,
     );
-    const gateRecorded = await indexGateSource(gateDir, watermarks, pending);
+    const gateRecorded = await indexGateSource(gateDir, watermarks, pending, missed);
     const publicationCursor = await indexPublicationSource(
       publicationRoot,
       watermarks,
@@ -365,18 +406,29 @@ export function createNodeEventIndexer(
         updatedAt: now().toISOString(),
       });
     }
-    hasLiveActivity =
-      activeRunIds.length > 0 || queuedRunIds.length > 0 || pausedUnits.length > 0;
+    hasRuns = activeRunIds.length > 0 || queuedRunIds.length > 0;
+    /* A source gives a hundred records to a pass, and there may be more. */
+    if (pending.length > 0) hasChangedMeanwhile = true;
     return pending.length;
   }
 
-  const scheduleNext = () => {
-    if (!running) return;
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
+  /** When the next pass is owed without an event; `null` while there is nothing to wait for. */
+  const owed = (): number | null => {
+    if (hasChangedMeanwhile) return leastPauseMs;
+    if (hasMissed) {
+      const delay = retryMs;
+      retryMs = Math.min(retryMs * 2, LONGEST_RETRY_MS);
+      return delay;
     }
-    const delay = hasLiveActivity ? activePollMs : idlePollMs;
+    retryMs = FIRST_RETRY_MS;
+    return hasRuns ? (options.lookAtRunsMs ?? LOOK_AT_RUNS_MS) : null;
+  };
+
+  const scheduleNext = (delay: number | null = owed()) => {
+    if (!running) return;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    if (delay === null) return;
     timer = setTimeout(() => {
       timer = null;
       triggerBackgroundSync();
@@ -386,20 +438,35 @@ export function createNodeEventIndexer(
 
   const syncNow = (): Promise<number> => {
     if (inFlight !== null) return inFlight;
-    const promise = runSync().finally(() => {
-      inFlight = null;
-      if (running) scheduleNext();
-    });
+    hasChangedMeanwhile = false;
+    const promise = runSync()
+      .catch((error: unknown) => {
+        missed();
+        throw error;
+      })
+      .finally(() => {
+        inFlight = null;
+        endedAt = performance.now();
+        if (running) scheduleNext();
+      });
     inFlight = promise;
     return promise;
   };
 
   const triggerBackgroundSync = () => {
     if (!running) return;
-    // tolerates: background watch or poll tick retries cleanly on the next event or timer cycle.
-    void syncNow().catch(() => {
-      if (running) scheduleNext();
-    });
+    // tolerates: a pass that failed is owed again, by the clock of `owed`.
+    void syncNow().catch(() => undefined);
+  };
+
+  const onChange = () => {
+    if (inFlight !== null) {
+      hasChangedMeanwhile = true;
+      return;
+    }
+    const left = endedAt + leastPauseMs - performance.now();
+    if (left > 0) scheduleNext(left);
+    else triggerBackgroundSync();
   };
 
   const stop = () => {
@@ -412,19 +479,27 @@ export function createNodeEventIndexer(
     inputs = undefined;
   };
 
+  const start = () => {
+    if (running) return;
+    running = true;
+    inputs = watchEventInputs({
+      stateRoot: options.stateRoot,
+      gateDir,
+      publicationRoot,
+      onChange,
+    });
+    /* A watch that broke is made anew, and the pass after it reads what came between. */
+    void inputs.failed.then(() => {
+      if (!running) return;
+      stop();
+      start();
+    });
+    triggerBackgroundSync();
+  };
+
   return {
     syncNow,
-    start() {
-      if (running) return;
-      running = true;
-      inputs = watchEventInputs({
-        stateRoot: options.stateRoot,
-        gateDir,
-        publicationRoot,
-        onChange: triggerBackgroundSync,
-      });
-      scheduleNext();
-    },
+    start,
     stop,
     async close() {
       stop();

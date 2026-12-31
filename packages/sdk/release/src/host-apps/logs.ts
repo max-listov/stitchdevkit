@@ -2,11 +2,15 @@ import path from 'node:path';
 import { canonicalDigest } from '../../../src/canonical-json.ts';
 import { canonicalJson } from '../../../src/canonical-serialization.ts';
 import type { ProductionRuntimeTarget } from '../contract/runtime-manifest.ts';
+import { journalLogSource, type LogSource } from '../log-follow/source.ts';
 import {
   createActiveRuntimeManifestInventoryReader,
   readActiveRuntimeManifestInventoryUnderLease,
 } from '../read-only/active-runtime-manifest-inventory.ts';
-import { withRuntimeManifestRegistryLock } from '../runtime/manifest-registry.ts';
+import {
+  activeRuntimeManifestSetPath,
+  withRuntimeManifestRegistryLock,
+} from '../runtime/manifest-registry.ts';
 import { readHostAppsCatalog } from './catalog.ts';
 import type { HostAppIdentity, HostAppsCatalog } from './contract.ts';
 import { type HostAppsLogSlice, HostAppsLogSliceSchema } from './contract-events.ts';
@@ -55,6 +59,21 @@ function operatorLogSource(
         ...(log.namespace ? { namespace: log.namespace } : {}),
       }
     : null;
+}
+
+/** The log itself, and the two files that say it is still this target's: a new release changes them first. */
+function followedSource(
+  source: NonNullable<ReturnType<typeof operatorLogSource>>,
+  runtimeRoot: string,
+  catalogFile: string,
+): LogSource {
+  const identity = [catalogFile, activeRuntimeManifestSetPath(runtimeRoot)];
+  if (source.kind === 'file')
+    return {
+      files: [...identity, path.join(runtimeRoot, 'state', source.relativePath)],
+      commands: [],
+    };
+  return { files: identity, commands: journalLogSource(source).commands };
 }
 
 interface CatalogLogCandidate {
@@ -227,6 +246,9 @@ export function createHostAppsLogReader(config: {
           reason: 'catalog-changed',
         });
       }
+      options.onSource?.(
+        followedSource(logSource, candidate.deployment.runtimeRoot, catalogFile),
+      );
       const sourceSha256 = canonicalDigest(logSource);
       let backend: HostAppsLogCursorState['backend'] | undefined;
       if (cursor) {

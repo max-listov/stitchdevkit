@@ -20,6 +20,7 @@ import {
   relativePosix,
 } from './consumer-manifest-discovery.ts';
 import { fileSpec } from './consumer-update/paths.ts';
+import { INSTALLED_PACKAGE_FILE } from './file-snapshot.ts';
 import { isMissing } from './fs-presence.ts';
 import {
   discoverNpmDevkitDeclarations,
@@ -358,7 +359,11 @@ async function verifyInstalledNpmModules(input: {
     const manifestPath = path.join(installedRoot, 'package.json');
     let text: string;
     try {
-      text = await readBoundedRegularFile(manifestPath, MANIFEST_MAX_BYTES);
+      text = await readBoundedRegularFile(
+        manifestPath,
+        MANIFEST_MAX_BYTES,
+        INSTALLED_PACKAGE_FILE,
+      );
     } catch (cause) {
       throw new InstalledReleaseRefusal(
         'npm-installed-version-mismatch',

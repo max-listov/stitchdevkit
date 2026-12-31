@@ -7,6 +7,7 @@ import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import { operatorLine } from '../engine/command-output.ts';
 import { underRunName } from '../process/run-process-names.ts';
 import type { RunDescription, RunSteps, RunTasks } from '../run/run-description.ts';
+import type { CommandRest } from './command-rest.ts';
 import {
   environmentRecord,
   withPlacesNamed,
@@ -47,6 +48,8 @@ export async function runInNodePlace(input: {
   label: string;
   projectId?: string;
   kind?: RunWorkKind;
+  /** It takes an ordinary place whatever its earlier runs were measured at. */
+  heavy?: boolean;
   /** The task the run is for, as the caller names it, or every one of them. */
   task?: RunTasks;
   facts?: RunFacts;
@@ -66,6 +69,8 @@ export async function runInNodePlace(input: {
   /** Told before the command starts what the run is for and will do now: it may have been said anew in the line. */
   described?: (description: RunDescription) => void;
   report?: (line: string) => void;
+  /** The sleep of the command this process was started for, while it waits (`command-rest.ts`). */
+  rest?: CommandRest;
   deps?: Parameters<typeof withNodeRunPlace>[0]['deps'] & {
     execute?: typeof runNodeRunCommand;
   };
@@ -95,6 +100,7 @@ export async function runInNodePlace(input: {
     label: input.label,
     ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
+    ...(input.heavy ? { heavy: true } : {}),
     ...(input.task === undefined ? {} : { task: input.task }),
     ...(input.facts === undefined ? {} : { facts: input.facts }),
     ...(input.memoryMb === undefined ? {} : { memoryMb: input.memoryMb }),
@@ -106,6 +112,7 @@ export async function runInNodePlace(input: {
     ...(input.needs && input.needs.length > 0 ? { needs: input.needs } : {}),
     ...(input.steps ? { steps: input.steps } : {}),
     report,
+    ...(input.rest ? { rest: input.rest } : {}),
     ...(input.deps ? { deps: input.deps } : {}),
     argv: input.argv,
     failed: isFailedExit,

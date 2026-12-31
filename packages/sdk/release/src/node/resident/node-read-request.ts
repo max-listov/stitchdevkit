@@ -163,7 +163,10 @@ export const ResidentNodeReadRequestSchema = ResidentNodeReadRequestUnionSchema.
 ).refine(
   (request) =>
     request.operation !== NODE_RELEASE_HISTORY_READ || isOneReleaseQuestion(request),
-  { message: 'cursor and after, node and allNodes are mutually exclusive' },
+  {
+    message:
+      'cursor and after are mutually exclusive, and so are node, allNodes and copies',
+  },
 );
 
 export type ResidentNodeReadRequest = z.infer<typeof ResidentNodeReadRequestSchema>;

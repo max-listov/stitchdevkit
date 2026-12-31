@@ -1,13 +1,11 @@
 import path from 'node:path';
 import { ManagedFileError } from 'stitchkit/files';
+import { createPathWatch } from '../../../src/path-watch.ts';
 import { readLauncherJson } from '../artifact/launcher-evidence-storage.ts';
 import { readLauncherProgress } from '../artifact/launcher-progress.ts';
 import { parseCorrelatedReleaseInvocationPointer } from '../engine/attempt.ts';
 import type { ReleaseProgress } from './progress-stream.ts';
 import { stageLogProgress } from './stage-progress.ts';
-
-/** How often a release running on this host is read for new stage log entries. */
-const LOCAL_STAGE_POLL_MS = 1000;
 
 /**
  * The stage log of a release this host runs itself, carried into the operator's stream.
@@ -22,7 +20,9 @@ export class LocalStageProgress {
   private cursor = 0;
   private reading: Promise<void> = Promise.resolve();
   private failure: unknown = null;
-  private readonly timer: ReturnType<typeof setInterval>;
+  /** A reading that has not begun yet takes every entry written before it. */
+  private isDue = false;
+  private readonly watch = createPathWatch(() => this.due());
 
   constructor(
     private readonly progress: ReleaseProgress,
@@ -30,21 +30,31 @@ export class LocalStageProgress {
     private readonly invocationId: string,
     private readonly sha: string,
   ) {
-    this.timer = setInterval(() => {
-      this.reading = this.reading.then(() => this.carry());
-    }, LOCAL_STAGE_POLL_MS);
-    this.timer.unref?.();
+    void this.watch.failed.then((error) => this.lose(error));
+    this.due();
   }
 
-  private async logFile(): Promise<string | null> {
-    const pointerFile = path.join(
+  private due(): void {
+    if (this.isDue) return;
+    this.isDue = true;
+    this.reading = this.reading.then(async () => {
+      this.isDue = false;
+      await this.carry();
+    });
+  }
+
+  private pointerFile(): string {
+    return path.join(
       this.runtimeRoot,
       'state/runtime/invocations',
       `${this.invocationId}.json`,
     );
+  }
+
+  private async logFile(): Promise<string | null> {
     try {
       const pointer = parseCorrelatedReleaseInvocationPointer(
-        await readLauncherJson(pointerFile),
+        await readLauncherJson(this.pointerFile()),
         { invocationId: this.invocationId, sha: this.sha },
       );
       return path.join(this.runtimeRoot, 'state/runtime/attempts', pointer.logFile);
@@ -56,8 +66,10 @@ export class LocalStageProgress {
   }
 
   private async read(): Promise<void> {
+    await this.watch.update([{ path: this.pointerFile() }]);
     const file = await this.logFile();
     if (file === null) return;
+    await this.watch.update([{ path: this.pointerFile() }, { path: file }]);
     for (;;) {
       const window = await readLauncherProgress(file, this.cursor);
       /*
@@ -85,17 +97,22 @@ export class LocalStageProgress {
       await this.read();
     } catch (error) {
       // tolerates: an unreadable stage log; the release's verdict comes from its result, and the miss is reported below.
-      this.failure = error;
-      console.error(
-        `⚠ release progress: the stage log could not be read: ${String(error)}`,
-      );
+      this.lose(error);
     }
   }
 
-  /** Stop polling and carry over every entry the release wrote. */
+  private lose(error: unknown): void {
+    if (this.failure !== null) return;
+    this.failure = error;
+    console.error(
+      `⚠ release progress: the stage log could not be read: ${String(error)}`,
+    );
+  }
+
+  /** Stop listening and carry over every entry the release wrote. */
   async finish(): Promise<void> {
-    clearInterval(this.timer);
     await this.reading;
     await this.carry();
+    this.watch.close();
   }
 }

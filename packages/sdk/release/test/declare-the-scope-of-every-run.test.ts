@@ -12,8 +12,12 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { takeNodeRunPlace } from '../src/node/run-place-acquire.ts';
 import { enterNodeRunQueue, nodeRunAdmission } from '../src/node/run-policy.ts';
 import { admitRun } from '../src/run/admission.ts';
-import { enterRunQueue, runQueueFile } from '../src/run/admission-queue.ts';
-import { readRunAdmissions, runAdmissionsFile } from '../src/run/admission-registry.ts';
+import { enterRunQueue } from '../src/run/admission-queue.ts';
+import {
+  readRunAdmissions,
+  runAdmissionsFile,
+  runQueueFile,
+} from '../src/run/admission-registry.ts';
 import { resolveRunEnvelope } from '../src/run/envelope.ts';
 import { RunBudgetSchema } from '../src/run/envelope-contract.ts';
 import { readRunPlaceRecord, readRunWaiterMeta } from '../src/run/run-place-record.ts';

@@ -6,10 +6,13 @@ import {
   UtcInstantSchema,
 } from '../../src/wire-primitives.ts';
 import { parseBacklogReference } from './backlog-reference.ts';
+import { DocumentIdSchema } from './document-id-schema.ts';
 
 const CoordinateSchema = z.string().regex(/^\S+$/).max(214);
+/** The `id` of a task, or the UUID a task had before the documents were numbered: publications still name those. */
+const WorkItemIdSchema = z.union([DocumentIdSchema, z.uuid()]);
 export const TaskResultTaskIdentitySchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('work-item'), id: z.uuid() }),
+  z.strictObject({ kind: z.literal('work-item'), id: WorkItemIdSchema }),
   z.strictObject({
     kind: z.literal('task-address'),
     address: z
@@ -198,6 +201,28 @@ export const TaskResultPublicationPageSchema = z.discriminatedUnion('status', [
   }),
 ]);
 export type TaskResultPublicationPage = z.infer<typeof TaskResultPublicationPageSchema>;
+
+/** A task of a release by each of the names it can be asked for: its number, and its file without a stage. */
+export function publishedTaskIdentities(item: {
+  readonly repositoryId: string;
+  readonly workItemId: string;
+  readonly file: string | null;
+}): TaskResultTaskIdentity[] {
+  const { repositoryId, workItemId, file } = item;
+  const numbered = WorkItemIdSchema.safeParse(workItemId).success;
+  /* A task without a number is published under the name of its file. */
+  const name = file ?? (numbered ? null : `${workItemId}.md`);
+  const identities = [
+    ...(numbered ? [{ kind: 'work-item', id: workItemId }] : []),
+    ...(name === null
+      ? []
+      : [{ kind: 'task-address', address: `${repositoryId}:${name}` }]),
+  ];
+  return identities.flatMap((identity) => {
+    const parsed = TaskResultTaskIdentitySchema.safeParse(identity);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
 
 export function sameTaskIdentity(
   left: TaskResultTaskIdentity,

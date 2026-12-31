@@ -25,8 +25,8 @@ import {
   projectReleaseLifecycleNotification,
   type ReleaseLifecycleNotification,
   ReleaseLifecycleNotificationSchema,
-  ReleaseLifecycleTopicSchema,
 } from '../src/release/lifecycle-notification.ts';
+import { ReleaseLifecycleTopicSchema } from '../src/release/lifecycle-topic.ts';
 import { runReleaseEngineCli } from '../src/runner/runner.ts';
 import { bindReleaseOptionsToNodeProfile } from '../src/runner/runner-node-context.ts';
 import { boundReleaseProject } from './fixtures/bound-release-project.ts';

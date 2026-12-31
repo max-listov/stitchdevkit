@@ -10,13 +10,10 @@ import {
 } from '../../../src/command.ts';
 import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
 import { withRunScratch } from '../../../src/run-scratch.ts';
-import {
-  DevStandRefusalCodeSchema,
-  DevStandRunnerRefusal,
-  isForbiddenShellExecutable,
-} from './contract.ts';
+import { DevStandRefusalCodeSchema, DevStandRunnerRefusal } from './contract.ts';
 import { hostExecutableLookup, rankedBunCandidates } from './executable.ts';
 import { readDevStandHostDefaults } from './host-defaults.ts';
+import { isForbiddenShellExecutable } from './shell-executable.ts';
 
 const DECLARATION_LOAD_TIMEOUT_MS = 30_000;
 const DECLARATION_OUTPUT_MAX_BYTES = 2 * 1024 * 1024;

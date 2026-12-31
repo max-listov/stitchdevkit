@@ -1,9 +1,10 @@
 import { isLaunchdStartingState, parseLaunchctlPrint } from 'stitchkit/service-host';
-import { commandText, runFiniteCommand } from '../../../src/command.ts';
+import { commandText } from '../../../src/command.ts';
 import { runTerminalCommand } from '../../../src/terminal-command.ts';
 import type { DevStandSystemdUnitSnapshot } from '../dev-stand/host-driver.ts';
-import { startedAtFromTimestamp } from '../runtime/driver/start-time.ts';
-import { processTreeResidentBytes } from '../system/process-tree-memory.ts';
+import { startedAtFromEpochMs } from '../runtime/driver/start-time.ts';
+import { type ProcessTable, readProcessTable } from '../system/process-table.ts';
+import { processTreeMemoryBytes } from '../system/process-tree-memory.ts';
 import {
   LAUNCHD_PROCESS_LOG_MAX_BACKUPS,
   readBoundedLogFileTail,
@@ -16,11 +17,9 @@ import {
   runLaunchctlCommand,
 } from './launchd-managed-agent.ts';
 
-const DEFAULT_PS_TIMEOUT_MS = 2_000;
 const DEFAULT_LOG_TAIL_MAX_BYTES = 512 * 1024;
 const DEFAULT_LAUNCHD_START_SETTLE_TIMEOUT_MS = 5_000;
 const DEFAULT_LAUNCHD_START_SETTLE_POLL_MS = 50;
-const MACOS_PS_BINARY = '/bin/ps';
 const MACOS_TAIL_BINARY = '/usr/bin/tail';
 
 /** Best-effort live process metrics sampled on macOS; unavailable metrics are always `null`. */
@@ -49,112 +48,35 @@ export interface LaunchdAgentInspection {
   readonly cpuUsageNSec: number | null;
 }
 
-function parsePsCpuTimeToNSec(raw: string): number | null {
-  const withDays = /^(\d+)-(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/u.exec(raw);
-  if (withDays !== null) {
-    const days = Number(withDays[1]);
-    const hours = Number(withDays[2]);
-    const minutes = Number(withDays[3]);
-    const seconds = Number(withDays[4]);
-    if (hours >= 24 || minutes >= 60 || seconds >= 60) return null;
-    const ns = Math.round(
-      (days * 86_400 + hours * 3_600 + minutes * 60 + seconds) * 1_000_000_000,
-    );
-    return Number.isSafeInteger(ns) && ns >= 0 ? ns : null;
-  }
-  const withHours = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/u.exec(raw);
-  if (withHours !== null) {
-    const hours = Number(withHours[1]);
-    const minutes = Number(withHours[2]);
-    const seconds = Number(withHours[3]);
-    if (minutes >= 60 || seconds >= 60) return null;
-    const ns = Math.round((hours * 3_600 + minutes * 60 + seconds) * 1_000_000_000);
-    return Number.isSafeInteger(ns) && ns >= 0 ? ns : null;
-  }
-  const withMinutes = /^(\d+):(\d{1,2}(?:\.\d+)?)$/u.exec(raw);
-  if (withMinutes !== null) {
-    const minutes = Number(withMinutes[1]);
-    const seconds = Number(withMinutes[2]);
-    if (seconds >= 60) return null;
-    const ns = Math.round((minutes * 60 + seconds) * 1_000_000_000);
-    return Number.isSafeInteger(ns) && ns >= 0 ? ns : null;
-  }
-  return null;
-}
-
-/** Parse one line of `LC_ALL=C TZ=UTC /bin/ps -o lstart=,time= -p <pid>` output. */
-export function parsePsMetricsOutput(stdout: string): {
-  readonly startedAt: string | null;
-  readonly cpuUsageNSec: number | null;
-} {
-  const firstLine = stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  if (firstLine === undefined) {
-    return { startedAt: null, cpuUsageNSec: null };
-  }
-  const match =
-    /^([A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(\S+)$/u.exec(
-      firstLine,
-    );
-  if (match?.[1] === undefined || match[2] === undefined) {
-    return { startedAt: null, cpuUsageNSec: null };
-  }
-  return {
-    startedAt: startedAtFromTimestamp(`${match[1]} UTC`),
-    cpuUsageNSec: parsePsCpuTimeToNSec(match[2]),
-  };
-}
-
-/** Sample live RSS memory, start timestamp, and CPU time for a Darwin process rooted at `pid`. */
+/**
+ * The memory of a process of this Mac with everything below it, when it started and its processor time. What
+ * macOS does not say of it is `null`, never 0: it ended, or it belongs to another account.
+ */
 export async function readLaunchdProcessMetrics(
   pid: number,
+  readTable: () => Promise<ProcessTable> = readProcessTable,
 ): Promise<LaunchdProcessMetrics> {
-  if (!Number.isSafeInteger(pid) || pid <= 0) {
+  try {
+    const table = await readTable();
+    const row = table.get(pid);
+    const memory = await processTreeMemoryBytes(new Set([pid]), {
+      platform: 'darwin',
+      readTable: async () => table,
+    });
+    const startedAt =
+      row?.startedAt ?? (row?.runsMs == null ? undefined : Date.now() - row.runsMs);
+    return {
+      memoryCurrentBytes: memory.get(pid) ?? null,
+      /* Whole seconds: the same process is known by this time from one reading to the next. */
+      startedAt: startedAtFromEpochMs(
+        startedAt === undefined ? undefined : Math.floor(startedAt / 1_000) * 1_000,
+      ),
+      cpuUsageNSec: row?.cpuMs == null ? null : Math.round(row.cpuMs * 1_000_000),
+    };
+  } catch {
+    // tolerates: the processes could not be read; that is unknown, never 0.
     return { memoryCurrentBytes: null, startedAt: null, cpuUsageNSec: null };
   }
-  const [memoryCurrentBytes, psMetrics] = await Promise.all([
-    (async (): Promise<number | null> => {
-      try {
-        const byRoot = await processTreeResidentBytes(new Set([pid]), {
-          platform: 'darwin',
-        });
-        return byRoot.get(pid) ?? null;
-      } catch {
-        // tolerates: process may exit or `ps` may fail while sampling; report null, never 0.
-        return null;
-      }
-    })(),
-    (async (): Promise<{
-      readonly startedAt: string | null;
-      readonly cpuUsageNSec: number | null;
-    }> => {
-      try {
-        const outcome = await runFiniteCommand({
-          argv: [MACOS_PS_BINARY, '-o', 'lstart=,time=', '-p', String(pid)],
-          environment: { declared: { LC_ALL: 'C', TZ: 'UTC' } },
-          descendants: 'terminate-after-leader',
-          output: { capture: { maxBytes: 64 * 1024 } },
-          timeoutMs: DEFAULT_PS_TIMEOUT_MS,
-        });
-        if (outcome.exitCode !== 0) {
-          return { startedAt: null, cpuUsageNSec: null };
-        }
-        return parsePsMetricsOutput(
-          commandText(outcome, 'stdout', { trim: false, invalid: 'replace' }),
-        );
-      } catch {
-        // tolerates: `ps` failure leaves start time and CPU usage unavailable as null, never 0.
-        return { startedAt: null, cpuUsageNSec: null };
-      }
-    })(),
-  ]);
-  return {
-    memoryCurrentBytes,
-    startedAt: psMetrics.startedAt,
-    cpuUsageNSec: psMetrics.cpuUsageNSec,
-  };
 }
 
 /** Inspect one LaunchAgent job via `launchctl print` and optional live process metrics. */

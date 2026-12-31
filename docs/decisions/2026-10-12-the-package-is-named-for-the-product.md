@@ -2,9 +2,9 @@
 title: The package is named for the product
 description: The single package is stitchdevkit without a scope in packages/sdk, with short everyday devkit-* CLIs, .devkit/ project files and DEVKIT_* environment variables.
 type: decision
-status: active
+status: accepted
 created: 2026-10-12 23:09 +07:00
-updated: 2026-11-28 22:50 +08:00
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # Decision

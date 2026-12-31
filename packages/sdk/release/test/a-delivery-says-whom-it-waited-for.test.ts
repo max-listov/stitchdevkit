@@ -196,7 +196,14 @@ test('devkit delivery shows whom it waited for, from the runs of the node themse
 
 test('a waiting run is told by those that hold the places now, since the last of them took one', () => {
   const waiter = (position: number, label: string) => ({
-    ...{ waitId: crypto.randomUUID(), position, label, pid: 1, project: 'other' },
+    ...{
+      id: null,
+      waitId: crypto.randomUUID(),
+      position,
+      label,
+      pid: 1,
+      project: 'other',
+    },
     ...{ priority: 0, waitingSince: at(1), waitSeconds: 60, scope: null },
     ...{ launchedBy: null, kind: null, task: null, initiator: null, actor: null },
     ...{ raised: null, short: false, whyLong: null, usualMs: null },

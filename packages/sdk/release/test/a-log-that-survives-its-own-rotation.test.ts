@@ -304,3 +304,80 @@ describe('a page that starts where the service is now', () => {
     expect(fromEnd.cursor).toBe(fromStart.cursor);
   });
 });
+
+/*
+ * The place where the next page begins was counted from the lines the page shows. An empty line is
+ * not shown and a letter may have two bytes, so the place fell behind the file and the end of a line
+ * came again as a line of its own.
+ */
+describe('a page that ends where the file says', () => {
+  /** Every line of a file, read page after page until nothing is left. */
+  async function all(
+    file: string,
+    options: { maxBytes: number; from?: 'end'; secrets?: string[] },
+  ): Promise<string[]> {
+    const lines: string[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const slice = await readTargetFileLog({
+        file,
+        stream: 'out',
+        after,
+        maxLines: 100,
+        ...options,
+      });
+      if (slice.status !== 'live')
+        throw new Error(`expected a live page: ${slice.status}`);
+      lines.push(...slice.lines);
+      if (slice.cursor === after || slice.cursor === slice.tailCursor) return lines;
+      after = slice.cursor;
+    }
+  }
+
+  test('empty lines do not bring the end of a line a second time', async () => {
+    const file = path.join(await root(), 'out.log');
+    await writeFile(file, 'one\n\n\n\nhello\n');
+    const opened = await page(file);
+    if (opened.status !== 'live') throw new Error('expected a live page');
+    expect(opened.lines).toEqual(['one', 'hello']);
+    expect(opened.cursor).toBe(opened.tailCursor);
+    await appendFile(file, '\nnext\n');
+    const next = await page(file, opened.cursor);
+    if (next.status !== 'live') throw new Error('expected a live page');
+    expect(next.lines).toEqual(['next']);
+  });
+
+  test('a last page that begins inside a line of two-byte letters ends at the end of the file', async () => {
+    const file = path.join(await root(), 'out.log');
+    await writeFile(
+      file,
+      `${'\u043f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440\n'.repeat(20)}\u043a\u043e\u043d\u0435\u0446\n`,
+    );
+    const lines = await all(file, { maxBytes: 100, from: 'end' });
+    expect(
+      lines.filter((line) => line === '\u043a\u043e\u043d\u0435\u0446'),
+    ).toHaveLength(1);
+    expect(new Set(lines).size).toBe(2);
+  });
+
+  test('a line longer than the page comes in parts, and the reader goes past it', async () => {
+    const file = path.join(await root(), 'out.log');
+    const long = '\u0436'.repeat(500);
+    await writeFile(file, `before\n${long}\nafter\n`);
+    const lines = await all(file, { maxBytes: 201 });
+    expect(lines[0]).toBe('before');
+    expect(lines.at(-1)).toBe('after');
+    expect(lines.slice(1, -1).join('')).toBe(long);
+  });
+
+  test('a secret between two parts of a long line is still cut out', async () => {
+    const secret = 'abcd-secret-1234';
+    /* Every place the end of a page can fall on. */
+    for (let before = 80; before <= 100; before += 1) {
+      const file = path.join(await root(), 'out.log');
+      await writeFile(file, `${'x'.repeat(before)}${secret}${'y'.repeat(150)}\n`);
+      const text = (await all(file, { maxBytes: 100, secrets: [secret] })).join('');
+      expect(text).toBe(`${'x'.repeat(before)}[REDACTED]${'y'.repeat(150)}`);
+    }
+  });
+});

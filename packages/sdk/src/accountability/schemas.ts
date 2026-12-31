@@ -213,6 +213,9 @@ export const DEVKIT_ARCHIVE_DIRECTORY = '.devkit/archives';
 /** Where a release writes the runner, the bundle and the built bytes it sends: the project's tree. */
 export const RELEASE_ARTIFACT_DIRECTORY = '.release-artifacts';
 
+/** Subdirectory under `.release-artifacts` holding per-runner deployment bundles. */
+export const RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY = 'deployments';
+
 /**
  * Everything DevKit writes into a consumer's tree that is not source, and so is ignored by Git:
  * an installation writes each line into `.gitignore`, so the first release does not refuse on a

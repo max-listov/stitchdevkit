@@ -4,6 +4,7 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { assertConsumerPath, consumerPath } from '../../../src/consumer-update/paths.ts';
 import { lstatOrNull } from '../../../src/fs-presence.ts';
+import { writeProjectFile } from '../../../src/project-file.ts';
 import { shellQuote } from '../../../src/shell-quote.ts';
 import {
   inspectSingleOrThrow,
@@ -65,7 +66,9 @@ export async function createNpmUpdateBackup(input: {
 
   try {
     /* Exclude the entire backup directory from Git enumeration (`listGitWorkTreeFiles`) immediately. */
-    await writeFileAtomic(path.join(preparingRoot, NPM_UPDATE_BACKUP_GITIGNORE), '*\n');
+    await writeFileAtomic(path.join(preparingRoot, NPM_UPDATE_BACKUP_GITIGNORE), '*\n', {
+      mode: 0o600,
+    });
 
     const fileEntries: NpmUpdateBackupJournal['files'] = [];
     const uniqueFiles = [...new Set(input.files)];
@@ -125,6 +128,7 @@ export async function createNpmUpdateBackup(input: {
     await writeFileAtomic(
       path.join(preparingRoot, NPM_UPDATE_BACKUP_JOURNAL_FILE),
       `${JSON.stringify(journal, null, 2)}\n`,
+      { mode: 0o600 },
     );
     await rename(preparingRoot, backupRoot);
     return { backupRoot, journal, moduleTargets };
@@ -179,7 +183,7 @@ export async function restoreNpmUpdateBackup(
     }
     const content = await readFile(path.join(backupRoot, entry.backupFile));
     await mkdir(path.dirname(target), { recursive: true });
-    await writeFileAtomic(target, content);
+    await writeProjectFile(target, content);
   }
 
   for (const entry of [...journal.modules].reverse()) {

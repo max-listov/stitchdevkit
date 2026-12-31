@@ -12,6 +12,7 @@ import { syncDirectory } from '../../../../src/sync-directory.ts';
 import type { NodeRouteLoggingOwnership } from '../../contract/route-logging.ts';
 import { NODE_DEV_STANDS_READ } from '../../node/dev-stands/contract.ts';
 import { renameRouteLogOwner } from '../../node/logs/log-generation-rename.ts';
+import { observationProfileSections } from '../../node/observation/install-declaration.ts';
 import { NODE_TRAFFIC_SWITCH_READ } from '../../traffic-switch/node-report.ts';
 import {
   assignNodeIdentity,
@@ -306,6 +307,9 @@ function assembleProfile(input: {
       : {}),
     ...(installer.observationService
       ? { observationService: installer.observationService }
+      : {}),
+    ...(installer.observation
+      ? observationProfileSections(installer.observation, input.identity.nodeId)
       : {}),
     ...(installer.surfaceUpdateSource
       ? { surfaceUpdateSource: installer.surfaceUpdateSource }

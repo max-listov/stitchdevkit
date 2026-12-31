@@ -253,6 +253,43 @@ test('a window nobody could read does not fail the run it watches, and says why'
   expect(await watch.stop()).toEqual({ found: [], unmeasured: 'ps did not answer' });
 });
 
+test('the machine is read in one window of six, and the busiest of them is kept', async () => {
+  const rests: number[] = [];
+  const loads = [160, 900, 200];
+  const third = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<void>();
+  const watch = await watchOutsideQueue({
+    environment: {},
+    resolve: async () => ({
+      status: 'declared',
+      policy,
+      measure: async () => [
+        {
+          cgroup: null,
+          build: { pid: 7, command: 'swift build' },
+          cpuPercent: loads[rests.length] ?? 0,
+          memoryBytes: 0,
+          processes: [],
+          project: null,
+          directory: null,
+        },
+      ],
+    }),
+    rest: async (milliseconds) => {
+      rests.push(milliseconds);
+      if (rests.length < loads.length) return;
+      third.resolve();
+      await ended.promise;
+    },
+  });
+  if (!watch) throw new Error('nothing is watched');
+  await third.promise;
+  const stopped = watch.stop();
+  ended.resolve();
+  expect((await stopped).found.map(({ cpuPercent }) => cpuPercent)).toEqual([900]);
+  expect(rests).toEqual([10_000, 10_000, 10_000]);
+});
+
 test('devkit settings writes what the measurement reads, and a refused value leaves the one before', async () => {
   const targetRoot = await tempRoot('outside-queue-settings-');
   await stageRunQueue(targetRoot, 2);

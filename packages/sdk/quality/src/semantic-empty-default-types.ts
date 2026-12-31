@@ -47,6 +47,8 @@ const MODULE_EXTENSION = /\.[cm]?[jt]sx?$/;
  */
 export class TypeDeclarations {
   private readonly modules = new Map<string, TypeModule | null>();
+  /** How often another module was asked for a name: what is said then depends on that one too. */
+  asked = 0;
 
   module(file: string, body?: readonly unknown[]): TypeModule | null {
     const known = this.modules.get(file);
@@ -130,6 +132,7 @@ export class TypeDeclarations {
 
   private imported(module: TypeModule, specifier: string | null): TypeModule | null {
     if (specifier === null) return null;
+    this.asked += 1;
     if (!/^\.\.?\//.test(specifier)) return this.workspacePackage(module, specifier);
     const base = resolve(dirname(module.file), specifier);
     const stem = base.replace(/\.[cm]?js$/, '');

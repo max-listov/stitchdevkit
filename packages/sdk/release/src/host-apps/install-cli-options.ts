@@ -62,6 +62,7 @@ export function formatHostAppsInstallUsage(): string {
     '  --allow-behind-origin                       Permit binding even when origin is behind installed version',
     '  --exposure-addresses <abs-path>             JSON file with route exposure addresses',
     '  --runtime-owner-declaration <abs-path>      JSON file declaring runtime owner callers',
+    '  --node-observation-declaration <abs-path>   JSON file naming who reads this node and the topic it announces releases on',
     '  --consumer-update-issuer-declaration <path> JSON file declaring consumer update issuer',
     '  --expected-authority <abs-path>             Updater authority receipt JSON (used by devkit update)',
     '  --cancellation-file <abs-path>              Cancellation signal file (used by devkit update)',
@@ -123,6 +124,10 @@ const InstallOptionsSchema = z
     /** Operator-authored caller and target grants to persist in the node profile. */
     runtimeOwnerDeclaration: absolutePath(
       'runtime owner declaration must be an absolute path',
+    ).optional(),
+    /** One file for every node of a fleet: the readers of the node and the topic of its releases. */
+    nodeObservationDeclaration: absolutePath(
+      'node observation declaration must be an absolute path',
     ).optional(),
     consumerUpdateIssuerDeclaration: NodeUpdateAbsolutePathSchema.optional(),
     /** Absolute path to a strict exposure-address object owned by the node operator. */
@@ -229,6 +234,8 @@ export function parseHostAppsInstallOptions(args: string[]) {
     else if (flag === '--trust-key') values.trustKey = value;
     else if (flag === '--runtime-owner-declaration')
       values.runtimeOwnerDeclaration = value;
+    else if (flag === '--node-observation-declaration')
+      values.nodeObservationDeclaration = value;
     else if (flag === '--consumer-update-issuer-declaration')
       values.consumerUpdateIssuerDeclaration = value;
     else if (flag === '--exposure-addresses') values.exposureAddresses = value;

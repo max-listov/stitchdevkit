@@ -7,18 +7,13 @@ import { RunTaskSchema, renameRunTask } from './run-origin.ts';
 
 /** A plan may have hundreds of steps; a row of the line needs its first ones. */
 const MOST_NAMES_SHOWN = 64;
-/** One run serves the requests that came while it waited, not a whole backlog. */
-export const MOST_RUN_TASKS = 20;
 
 const StepNameSchema = z.string().trim().min(1).max(200);
 
 /** The names a reader of the line gets. */
 export const RunStepNamesSchema = z.array(StepNameSchema).min(1).max(MOST_NAMES_SHOWN);
-/** The tasks after the first one. */
-export const MoreRunTasksSchema = z
-  .array(RunTaskSchema)
-  .min(1)
-  .max(MOST_RUN_TASKS - 1);
+/** The tasks after the first one: one run may serve the requests of any number of them, and a reader gets them all. */
+export const MoreRunTasksSchema = z.array(RunTaskSchema).min(1);
 
 /** One task, or several when one run is for several. */
 export type RunTasks = string | readonly string[];
@@ -68,7 +63,7 @@ export function parseStepNames(text: string): string[] | null {
 const RunDescriptionRecordSchema = z.strictObject({
   schema: z.literal('run-description/v1'),
   id: z.uuid(),
-  tasks: z.array(RunTaskSchema).max(MOST_RUN_TASKS),
+  tasks: z.array(RunTaskSchema),
   steps: z.strictObject({ names: z.array(StepNameSchema), fixed: z.boolean() }),
 });
 

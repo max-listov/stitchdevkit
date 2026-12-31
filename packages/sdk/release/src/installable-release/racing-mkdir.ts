@@ -1,7 +1,4 @@
-import { mkdir } from 'node:fs/promises';
-import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
-import { currentProcessEnvironment } from '../../../src/command.ts';
+import { environmentWithPrograms } from './proof-programs.ts';
 
 /*
  * The `mkdir` of uutils (coreutils of Ubuntu 26.04) looks whether the folder is there, makes it, and
@@ -25,8 +22,5 @@ export async function environmentWithRacingMkdir(
   programs: string,
   environment: Readonly<Record<string, string>>,
 ): Promise<Record<string, string>> {
-  await mkdir(programs, { recursive: true });
-  await writeFileAtomic(path.join(programs, 'mkdir'), RACING_MKDIR, { mode: 0o755 });
-  const ambient = environment.PATH ?? currentProcessEnvironment().PATH ?? '/usr/bin:/bin';
-  return { PATH: `${programs}:${ambient}` };
+  return await environmentWithPrograms(programs, { mkdir: RACING_MKDIR }, environment);
 }

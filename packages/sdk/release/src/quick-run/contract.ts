@@ -7,12 +7,12 @@ import {
   isReservedInfrastructureName,
   isReservedStandbyName,
 } from '../contract/reserved-names.ts';
-import { isForbiddenShellExecutable } from '../dev-stand/contract.ts';
 import {
   type DevStandBootPolicy,
   DevStandBootPolicySchema,
   LoopbackReadinessUrlSchema,
 } from '../dev-stand/platform-schemas.ts';
+import { isForbiddenShellExecutable } from '../dev-stand/shell-executable.ts';
 
 /** Default memory limit (MiB) when neither CLI nor the setting `app-budget` gives one. */
 export const DEFAULT_QUICK_RUN_MEMORY_MB = 512;

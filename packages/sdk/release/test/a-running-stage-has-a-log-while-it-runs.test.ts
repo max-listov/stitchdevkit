@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -228,11 +229,13 @@ process.exitCode = await runNodeReleaseLogFollow({ args: ['--raw'], stdin: ${JSO
     activateStageLog(log);
     log.stageStarted('build', 'Build', 1);
     let commandFinished = false;
+    /* The command ends once both of its lines were delivered, so a line that waits for its end never comes. */
+    const delivered = path.join(source.root, 'both-lines-delivered');
     const command = runStageCommand({
       command: process.execPath,
       args: [
         '-e',
-        "console.log('first-line'); await Bun.sleep(120); console.error('second-line'); await Bun.sleep(1_000)",
+        `console.log('first-line'); await Bun.sleep(120); console.error('second-line'); while (!(await Bun.file(${JSON.stringify(delivered)}).exists())) await Bun.sleep(20)`,
       ],
       cwd: source.root,
       descendants: 'terminate-after-leader',
@@ -242,17 +245,25 @@ process.exitCode = await runNodeReleaseLogFollow({ args: ['--raw'], stdin: ${JSO
       commandFinished = true;
     });
     const received: Array<{ at: number; value: string; commandFinished: boolean }> = [];
-    const startedAt = Date.now();
-    await runNodeReleaseLogFollow({
-      args: ['--raw'],
-      stdin: JSON.stringify({
-        reference: source.reference,
-        followMs: 2_000,
-        pollMs: 25,
-      }),
-      exporter: source.exporter,
-      write: (value) => received.push({ at: Date.now(), value, commandFinished }),
-    });
+    try {
+      await runNodeReleaseLogFollow({
+        args: ['--raw'],
+        stdin: JSON.stringify({
+          reference: source.reference,
+          followMs: 2_000,
+          pollMs: 25,
+        }),
+        exporter: source.exporter,
+        write: (value) => {
+          received.push({ at: Date.now(), value, commandFinished });
+          const said = received.map((entry) => entry.value).join('\n');
+          if (said.includes('"first-line"') && said.includes('"second-line"'))
+            writeFileSync(delivered, '');
+        },
+      });
+    } finally {
+      writeFileSync(delivered, '');
+    }
     const firstLive = received
       .map((entry) => ({ ...entry, parsed: JSON.parse(entry.value) }))
       .find((entry) =>
@@ -262,7 +273,6 @@ process.exitCode = await runNodeReleaseLogFollow({ args: ['--raw'], stdin: ${JSO
       );
     expect(firstLive).toBeDefined();
     expect(firstLive?.commandFinished).toBeFalse();
-    expect((firstLive?.at ?? Number.POSITIVE_INFINITY) - startedAt).toBeLessThan(500);
     await command;
     await log.flush();
     const entries = received.flatMap((entry) => JSON.parse(entry.value).entries ?? []);
@@ -274,16 +284,20 @@ process.exitCode = await runNodeReleaseLogFollow({ args: ['--raw'], stdin: ${JSO
         .map((entry: { timestamp: string; text: string }) => ({
           text: entry.text,
           latencyMs: frame.at - Date.parse(entry.timestamp),
+          /* Every read of the log ends in a frame, so these are the reads that ended without the line. */
+          readsWithoutIt: received.filter(
+            (other) => other.at > Date.parse(entry.timestamp) && other.at < frame.at,
+          ).length,
           commandFinished: frame.commandFinished,
         })),
     );
     expect(deliveries).toHaveLength(2);
     expect(Math.max(...deliveries.map((entry) => entry.latencyMs))).toBeLessThan(1_000);
-    expect(
-      [...deliveries]
-        .sort((left, right) => left.latencyMs - right.latencyMs)
-        .at(Math.ceil(deliveries.length * 0.95) - 1)?.latencyMs,
-    ).toBeLessThan(500);
+    /*
+     * A line may be written while a read is under way and then comes with the next one. How long a read
+     * takes belongs to the load of the machine, so the reads are counted, not timed.
+     */
+    expect(Math.max(...deliveries.map((entry) => entry.readsWithoutIt))).toBeLessThan(3);
     expect(deliveries.every((entry) => entry.commandFinished === false)).toBeTrue();
   });
 

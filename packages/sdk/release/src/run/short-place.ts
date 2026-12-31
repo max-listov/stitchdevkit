@@ -30,20 +30,6 @@ const SHORT_RUNS_TELLING = 3;
 /** How many of its last runs are looked at: most of them have to be inside the limit. */
 const SHORT_RUN_LAST = 10;
 
-/** A run may need somewhat more than its last ones did, and a sample a second misses the very top. */
-const SHORT_RUN_MEMORY_MARGIN = 1.25;
-
-/** What the last runs of a short one say of the next. */
-export interface KnownShortRun {
-  /** The most memory they were measured at, with a margin; `null` when none of them was measured. */
-  readonly memoryBytes: number | null;
-}
-
-/** What the finished runs say of a run: what it needs as a short one, or why it is not known to be one. */
-export type RunLength =
-  | { readonly short: KnownShortRun; readonly whyLong: null }
-  | { readonly short: null; readonly whyLong: string };
-
 const isOver = ({ durationMs }: RunTime): boolean =>
   durationMs > SHORT_RUN_SECONDS * 1_000;
 /** The last runs that say how long it takes: one that broke off inside the limit says nothing of it. */
@@ -51,10 +37,9 @@ const tellingOf = (runs: readonly RunTime[]): RunTime[] =>
   runs.filter((run) => run.status === 'passed' || isOver(run)).slice(-SHORT_RUN_LAST);
 const isMostlyShort = (telling: readonly RunTime[]): boolean =>
   telling.filter(isOver).length * 2 < telling.length;
-const isLong = (whyLong: string): RunLength => ({ short: null, whyLong });
 
 /**
- * Whether the run of this command is short, and what it needs; or why it goes as a long one.
+ * Why the run of this command goes as a long one, or `null`: it is known to be short.
  *
  * The runs of the command itself answer as soon as one of them passed, or a few went over the limit,
  * whatever their end. One that went over and failed is as likely a loaded machine as a long command, and it
@@ -62,7 +47,7 @@ const isLong = (whyLong: string): RunLength => ({ short: null, whyLong });
  * makes a new command each time, and an earlier DevKit kept no command. The commands of a label may differ,
  * so a few of them have to have passed.
  */
-export function knownShort(runs: readonly RunTime[], command: string): RunLength {
+export function whyLongRun(runs: readonly RunTime[], command: string): string | null {
   const own = runs.filter((run) => run.command === command);
   const ownTelling = tellingOf(own);
   const byCommand =
@@ -70,35 +55,19 @@ export function knownShort(runs: readonly RunTime[], command: string): RunLength
     ownTelling.length >= SHORT_RUNS_TELLING;
   const passed = runs.filter(({ status }) => status === 'passed').length;
   if (!byCommand && passed < SHORT_RUNS_TELLING)
-    return isLong(
-      `no run of this command passed yet, and its label has ${passed} of the ${SHORT_RUNS_TELLING} passed runs it takes`,
-    );
+    return `no run of this command passed yet, and its label has ${passed} of the ${SHORT_RUNS_TELLING} passed runs it takes`;
   const telling = byCommand ? ownTelling : tellingOf(runs);
-  if (!isMostlyShort(telling))
-    return isLong(
-      `${telling.length === 1 ? 'the only finished run' : `${telling.filter(isOver).length} of the last ${telling.length} runs`} of ${byCommand ? 'this command' : 'its label'} took over ${SHORT_RUN_SECONDS / 60} min`,
-    );
-  const peaksOf = (some: readonly RunTime[]) =>
-    some.slice(-SHORT_RUN_LAST).flatMap(({ usage }) => usage?.peakMemoryBytes ?? []);
-  const ownPeaks = peaksOf(own);
-  const peaks = ownPeaks.length > 0 || byCommand ? ownPeaks : peaksOf(runs);
-  return {
-    short: {
-      memoryBytes:
-        peaks.length === 0
-          ? null
-          : Math.ceil(Math.max(...peaks) * SHORT_RUN_MEMORY_MARGIN),
-    },
-    whyLong: null,
-  };
+  return isMostlyShort(telling)
+    ? null
+    : `${telling.length === 1 ? 'the only finished run' : `${telling.filter(isOver).length} of the last ${telling.length} runs`} of ${byCommand ? 'this command' : 'its label'} took over ${SHORT_RUN_SECONDS / 60} min`;
 }
 
 /** What a run known to be short asks with. */
 export interface ShortRunRequest {
   /** How many places the node keeps for short runs (the setting `short-places`). */
   readonly places: number;
-  /** Why the machine cannot give it the memory it needs now, or `null`; asked under the lock. */
-  readonly memoryRefusal: () => Promise<string | null>;
+  /** Why it takes none of them and goes first for an ordinary one; `null` or absent when it may. */
+  readonly whyOrdinary?: string | null;
 }
 
 /*
@@ -185,12 +154,13 @@ export function shortPlacesOf(node: {
   };
 }
 
-/** Whether a short run may start now beside the ordinary places, or what it waits for. */
-export async function askShortPlace(
+/** Whether a short place is free for a short run, or who holds it. */
+export const askShortPlace = (
   request: ShortRunRequest,
   { given, taken }: ShortPlaces,
-): Promise<string | null> {
-  if (taken >= request.places)
-    return `the short place is held by ${given.map(({ label }) => JSON.stringify(label)).join(', ')}`;
-  return request.memoryRefusal();
-}
+): string | null =>
+  request.whyOrdinary
+    ? request.whyOrdinary
+    : taken >= request.places
+      ? `the short place is held by ${given.map(({ label }) => JSON.stringify(label)).join(', ')}`
+      : null;

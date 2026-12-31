@@ -77,11 +77,13 @@ for (const [asked, rules] of Object.entries(RULES))
     expect(await task(FIRST, 'hold', 'old', '--for', 'owner:a name')).toMatchObject({
       exitCode: 0,
     });
-    expect((await read('planned')).split('\n').slice(1, 4)).toEqual([
+    const [header = ''] = (await read('planned')).slice(4).split('\n---\n');
+    expect(header.split('\n').slice(0, 3)).toEqual([
       'title: Keep one format',
       'description: Two readers disagree about a file.',
       'status: planned',
     ]);
+    expect(header.split('\n').at(-1)).toMatch(/^id: [a-z][a-z0-9]{7}$/);
     expect((await checked()).stdout).not.toContain('field-order');
   });
 

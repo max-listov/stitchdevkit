@@ -19,7 +19,7 @@ import {
 } from './console-model.ts';
 import { navigateAppsConsole } from './console-navigation.ts';
 import type { AppsPeerFetcher } from './console-nodes.ts';
-import type { AppsReleaseEntry } from './console-releases.ts';
+import type { AppsReleaseEntry, WatchLocalReleases } from './console-releases.ts';
 import type { AppsNodeActivity } from './console-telemetry.ts';
 import { createDefaultAppsUnitController } from './console-unit-controller.ts';
 import type { AppsOperator } from './resident-authority.ts';
@@ -234,6 +234,7 @@ export async function runAppsConsole(input: {
     activity?: AppsNodeActivity,
   ) => Promise<ReadonlyMap<string, readonly string[]>>;
   readLocalReleases?: (localNodeId: string) => Promise<readonly AppsReleaseEntry[]>;
+  watchLocalReleases?: WatchLocalReleases;
 }): Promise<number> {
   const controlUnits = input.controlUnits ?? createDefaultAppsUnitController();
   const effectiveRefreshMs = Math.max(input.readKey ? 15 : 100, input.refreshMs ?? 1_500);

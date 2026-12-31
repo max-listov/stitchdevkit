@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { canonicalRepositoryPath } from '../system/repository-path.ts';
+import { canonicalRepositoryPath } from '../system/canonical-repository-path.ts';
 import { matchesReleasePath } from './release-path-pattern.ts';
 
 export function classifyReleaseControlPlanePaths(input: {

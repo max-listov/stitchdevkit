@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { request as httpRequest } from 'node:http';
 import path from 'node:path';
-import { createServiceIngress, LOCAL_API_VERSION } from '@stitchwire/client';
+import { LOCAL_API_VERSION, type ServiceClientTrace } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { NODE_OBSERVATION_DESCRIPTOR } from '../src/node/observation/descriptor.ts';
 import {
@@ -165,7 +166,7 @@ describe('contract-derived node observation service', () => {
     expect(NODE_OBSERVATION_DESCRIPTOR).toEqual({
       service: 'stitchdevkit.node-observation',
       revision: '4',
-      maxInflight: 16,
+      maxInflight: 32,
       operations: [
         ...[
           'host-apps-snapshot',
@@ -192,7 +193,7 @@ describe('contract-derived node observation service', () => {
           response: unary,
         })),
         /*
-         * The one stream, in the position the contract declares it, with the frame
+         * The streams, each in the position the contract declares it, with the frame
          * bound as its response bound: there is no last byte to bound, so the
          * lifetime is what ends it — and the lifetime is the transport's ceiling,
          * not a number chosen here.
@@ -207,6 +208,17 @@ describe('contract-derived node observation service', () => {
             timeoutMs: 30_000,
           },
           response: { kind: 'stream', lifetimeMs: 30_000 },
+        },
+        {
+          id: 'host-apps-log-follow',
+          path: '/v1/node-observation/host-apps-log-follow',
+          ...read,
+          limits: {
+            requestBytes: 65_536,
+            responseBytes: 268_435_456,
+            timeoutMs: 30_000,
+          },
+          response: { kind: 'stream', lifetimeMs: 600_000 },
         },
         {
           id: 'node-release-log-read',
@@ -420,11 +432,15 @@ describe('contract-derived node observation service', () => {
       operation: 'node-plane-read',
       knownRevision: 'a'.repeat(64),
     });
+    const traces: ServiceClientTrace[] = [];
     const response = await createNodeObservationWireDelivery({
       client,
       target: 'prod',
+      onTrace: (trace) => traces.push(trace),
     })(request, { signal: new AbortController().signal });
 
+    expect(traces.map(({ phase }) => phase)).toEqual(['start', 'result']);
+    expect(new Set(traces.map(({ traceId }) => traceId)).size).toBe(1);
     expect(response).toMatchObject({
       status: 'ok',
       operation: 'node-plane-read',
@@ -824,8 +840,8 @@ test('the ingress envelope accepts exactly the operations the contract declares'
       )
     ).status === 200;
 
-  /* The denominator: twenty, not the four this list used to be frozen at. */
-  expect(declared).toHaveLength(20);
+  /* The denominator: twenty-one, not the four this list used to be frozen at. */
+  expect(declared).toHaveLength(21);
   const refused: string[] = [];
   for (const operation of declared)
     if (!(await envelope(operation))) refused.push(operation);

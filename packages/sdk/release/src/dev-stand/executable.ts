@@ -2,12 +2,13 @@ import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { lstat, readlink, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathWithoutProcessNames, programNameOf } from '../../../src/process-names.ts';
-import { DevStandRunnerRefusal, isForbiddenShellExecutable } from './contract.ts';
+import { DevStandRunnerRefusal } from './contract.ts';
 import {
   canPosixIdentityExecute,
   isInsideRoot,
   type PosixAccessIdentity,
 } from './ownership.ts';
+import { isForbiddenShellExecutable } from './shell-executable.ts';
 
 const SHARED_SYSTEM_BIN_DIRS: ReadonlySet<string> = new Set([
   '/usr/local/bin',

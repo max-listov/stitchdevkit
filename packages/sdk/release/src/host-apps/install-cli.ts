@@ -8,6 +8,7 @@ import { underNodeRoot } from '../../../src/node-target-root.ts';
 import { devkitPackageRoot } from '../../../src/package-root.ts';
 import { ConsumerUpdateIssuerProfileSchema } from '../consumer-update/issuer-contract.ts';
 import { withDiagnosticCommandOutput } from '../engine/command-output.ts';
+import { NodeObservationInstallSchema } from '../node/observation/install-declaration.ts';
 import {
   NodeUpdateCancelled,
   NodeUpdateCancelledInstallSchema,
@@ -117,6 +118,11 @@ export async function runHostAppsInstallCli(input: {
         JSON.parse(await readFile(parsed.runtimeOwnerDeclaration, 'utf8')),
       )
     : undefined;
+  const observation = parsed.nodeObservationDeclaration
+    ? NodeObservationInstallSchema.parse(
+        JSON.parse(await readFile(parsed.nodeObservationDeclaration, 'utf8')),
+      )
+    : undefined;
   const exposureAddresses = parsed.exposureAddresses
     ? RouteExposureAddressesSchema.parse(
         JSON.parse(await readFile(parsed.exposureAddresses, 'utf8')),
@@ -154,6 +160,7 @@ export async function runHostAppsInstallCli(input: {
         ...(parsed.nodeId ? { nodeId: parsed.nodeId } : {}),
         ...(parsed.environment ? { environment: parsed.environment } : {}),
         ...(runtimeOwnerService ? { runtimeOwnerService } : {}),
+        ...(observation ? { observation } : {}),
         ...(consumerUpdateIssuer ? { consumerUpdateIssuer } : {}),
         ...(exposureAddresses ? { exposureAddresses } : {}),
         ...(parsed.signingIdentity !== undefined

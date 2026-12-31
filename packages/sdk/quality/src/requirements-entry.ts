@@ -1,5 +1,15 @@
 /** Browser-safe release requirements, conformance corpus and task-result proof contracts. */
 export {
+  impliedReleaseRequirements,
+  type KnownPublication,
+  type KnownPublications,
+  publicationStateOf,
+  type ReleaseHistoryReader,
+  readKnownPublications,
+  resolveReleaseRequirementsInHistory,
+  type TaskDependency,
+} from './release-history-requirements.ts';
+export {
   ExactReleaseRequirementSchema,
   type ReleaseRequirement,
   ReleaseRequirementSchema,

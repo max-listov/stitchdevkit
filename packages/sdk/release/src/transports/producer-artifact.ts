@@ -4,7 +4,7 @@ import { withRunScratch } from '../../../src/run-scratch.ts';
 import { describeSweptRunScratch } from '../../../src/run-scratch-sweep.ts';
 import { ARTIFACT_TARGET_ANY } from '../artifact/artifact-identity-contract.ts';
 import { computeArtifactIdentity } from '../artifact/hermetic-artifact.ts';
-import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds.ts';
+import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds-contract.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import { runLocalBuildResourceCheck } from '../build/build-resource-context.ts';
 import { hermeticBuildEnvironment } from '../build/hermetic-build.ts';

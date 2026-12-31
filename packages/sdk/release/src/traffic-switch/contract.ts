@@ -21,12 +21,6 @@ const TRAFFIC_SWITCH_METRICS_SCHEMA = 'traffic-switch-metrics/v1';
  */
 export const TRAFFIC_SWITCH_MAX_PAUSE_MS = 120_000;
 
-/**
- * Default pause budget held when a single-instance role omits `maxPauseMs` (matching
- * `DefaultPauseWait` in `traffic-switch/internal/traffic/normalize.go`).
- */
-export const TRAFFIC_SWITCH_DEFAULT_PAUSE_MS = 30_000;
-
 const Milliseconds = z.number().int().nonnegative();
 const ServiceNameSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,62}$/u);
 const OwnerSegmentSchema = z.string().regex(/^[a-z0-9-]+$/u);

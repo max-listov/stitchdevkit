@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { LOG_FOLLOW_STREAM_LIMITS } from '../src/log-follow/policy.ts';
 import {
   NodeObservationServiceSchema,
   nodeObservationDeclaration,
@@ -131,6 +132,7 @@ test('every publisher produces the document in the builder shape', () => {
     nodeObservationDeclaration({
       descriptorPath: '/services/o.json',
       socketPath: '/run/o.sock',
+      nodeId: 'm5',
       callers: ['m5'],
     }),
     runtimeOwnerDeclaration({
@@ -138,7 +140,11 @@ test('every publisher produces the document in the builder shape', () => {
       socketPath: '/run/r.sock',
       callers: [{ caller: 'm5', scopes: ['runtime-read'], targets: ['app'] }],
     }),
-    wireDeclarationFile({ ...base, callers: [read('m5')] }),
+    wireDeclarationFile({
+      ...base,
+      streamLimits: LOG_FOLLOW_STREAM_LIMITS,
+      callers: [read('m5')],
+    }),
   ].map((declaration) => ({
     top: Object.keys(declaration),
     binding: Object.keys(declaration.binding),

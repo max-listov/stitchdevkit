@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import path from 'node:path';
-import { createServiceIngress } from '@stitchwire/client';
+import { createServiceIngress } from '@stitchwire/client/server';
 import { AppError, createHandler, implement } from 'stitchkit/server';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import {

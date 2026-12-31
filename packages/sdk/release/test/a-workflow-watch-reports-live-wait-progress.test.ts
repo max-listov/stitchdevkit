@@ -311,7 +311,12 @@ describe('watchWorkflowRun reports live wait progress', () => {
       ['pack', 'skipped'],
     ]);
     const finalQueue = await readNodeQueue({ profileFile });
-    expect(renderNodeQueue(finalQueue, afterRuns)).toEqual(['run places: 0 of 1 held']);
+    /* Beside what the machine says of its compressed memory. */
+    expect(
+      renderNodeQueue(finalQueue, afterRuns).filter(
+        (line) => !line.startsWith('  compressed memory: '),
+      ),
+    ).toEqual(['run places: 0 of 1 held']);
     expect(await readNodeRunHistory({ progressRoot })).toEqual([]);
     expect(seenProgress.map((item) => [item.completedJobs, item.totalJobs])).toEqual([
       [0, 1],

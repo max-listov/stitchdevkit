@@ -18,6 +18,7 @@ import {
 import { type RunExpected, removeRunExpected, writeRunExpected } from './run-expected.ts';
 import { removeRunNeeds, writeRunNeeds } from './run-needs.ts';
 import { type RunOrigin, removeRunOrigin, writeRunOrigin } from './run-origin.ts';
+import { removeRunRepeat } from './run-supersede.ts';
 import { RunScopeUnitSchema } from './workload/scope.ts';
 
 /**
@@ -292,6 +293,7 @@ export async function removeRunWaiterMeta(
   await removeRunCwd(stateRoot, waitId);
   await removeRunOrigin(stateRoot, waitId);
   await removeRunExpected(stateRoot, waitId);
+  await removeRunRepeat(stateRoot, waitId);
   await removeRunNeeds(stateRoot, waitId);
   await removeRunDescription(stateRoot, waitId);
 }

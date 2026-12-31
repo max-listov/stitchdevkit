@@ -168,19 +168,25 @@ export interface OutOfTurnRequest {
    * The memory a run above the limit needs on a node without budgets, where nothing else asks for
    * it; a node with an envelope judges the budget of every run beside another one.
    */
-  memory?: { bytes: number; measureAvailableBytes: () => Promise<number> };
+  memory?: {
+    bytes: number;
+    measureAvailableBytes: () => Promise<number>;
+  };
 }
 
 /** The refusal of a run above the limit for want of memory, on a node without budgets. */
 export async function outOfTurnMemoryRefusal(
   request: OutOfTurnRequest,
+  /** How much of what is free belongs to the runs that work (`promised-memory.ts`). */
+  promised: number,
 ): Promise<{ reason: string; detail: string } | null> {
   if (request.memory === undefined) return null;
-  const available = await request.memory.measureAvailableBytes();
+  const free = await request.memory.measureAvailableBytes();
+  const available = Math.max(0, free - promised);
   return available >= request.memory.bytes
     ? null
     : {
         reason: 'run-workload-headroom-insufficient',
-        detail: `memory: available=${available} B; requested=${request.memory.bytes} B; the run starts above the limit when it fits`,
+        detail: `memory: available=${available} B; ${promised === 0 ? '' : `promised to the runs that work=${promised} B; `}requested=${request.memory.bytes} B; the run starts above the limit when it fits`,
       };
 }

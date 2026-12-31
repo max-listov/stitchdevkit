@@ -1,26 +1,18 @@
-import {
-  ambientEnvironmentWithoutInspector,
-  commandText,
-  runFiniteCommand,
-} from '../../../src/command.ts';
 import { readTextOrNull } from '../../../src/fs-presence.ts';
 import { listProcessIds, procStatParent, procStatusResidentBytes } from './proc-fs.ts';
+import { type ProcessTable, readProcessTable } from './process-table.ts';
 
 /*
- * The memory of a process and everything below it, read from `/proc` on Linux and from `ps` on
- * macOS (`darwin`). Shared by the shard sampler of `--shards auto` and the compiler places, which
+ * The memory of a process and everything below it, read from `/proc` on Linux and from the
+ * process table on macOS (`process-table.ts`). Shared by the shard sampler of `--shards auto` and the compiler places, which
  * both weigh what a process started.
  */
-
-const PS_TIMEOUT_MS = 2_000;
-const PS_MAX_BYTES = 4 * 1024 * 1024;
-const KIB = 1_024;
 
 interface ProcessTreeMemoryOptions {
   /** Only what the roots started: the roots themselves are left out of their sums. */
   readonly below?: boolean;
   readonly platform?: NodeJS.Platform;
-  readonly readPsTable?: () => Promise<string>;
+  readonly readTable?: () => Promise<ProcessTable>;
   readonly listPids?: () => Promise<readonly string[]>;
   readonly readProcFile?: (file: string) => Promise<string | null>;
 }
@@ -42,7 +34,7 @@ async function readProcTextOrNull(
   }
 }
 
-/** Whether this platform has a supported process-tree RSS sampler (`linux` `/proc` or `darwin` `ps`). */
+/** Whether this platform has a supported process-tree RSS sampler (`linux` and `darwin`). */
 export function isProcessTreeMemorySupported(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
@@ -63,50 +55,11 @@ async function linuxProcessParents(
   return parents;
 }
 
-/** Read one bounded snapshot of `(pid, ppid, rss KiB)` via `ps` on macOS. */
-async function readPsProcessTable(): Promise<string> {
-  const outcome = await runFiniteCommand({
-    argv: ['ps', '-axo', 'pid=,ppid=,rss='],
-    environment: ambientEnvironmentWithoutInspector(),
-    descendants: 'terminate-after-leader',
-    output: { capture: { maxBytes: PS_MAX_BYTES } },
-    timeoutMs: PS_TIMEOUT_MS,
-  });
-  if (outcome.exitCode !== 0) {
-    throw new Error(`ps exited ${outcome.exitCode ?? outcome.signal}`);
-  }
-  return commandText(outcome, 'stdout', { trim: false, invalid: 'replace' });
-}
+const parentsOf = (table: ProcessTable): Map<number, number> =>
+  new Map([...table.values()].map(({ pid, parent }) => [pid, parent]));
 
-function parsePsProcessTable(table: string): {
-  parents: Map<number, number>;
-  residentBytes: Map<number, number>;
-} {
-  const parents = new Map<number, number>();
-  const residentBytes = new Map<number, number>();
-  for (const line of table.split('\n')) {
-    const parts = line.trim().split(/\s+/u);
-    if (parts.length < 3) continue;
-    const pid = Number(parts[0]);
-    const ppid = Number(parts[1]);
-    const rssKib = Number(parts[2]);
-    if (
-      !Number.isSafeInteger(pid) ||
-      pid <= 0 ||
-      !Number.isSafeInteger(ppid) ||
-      ppid < 0
-    ) {
-      continue;
-    }
-    parents.set(pid, ppid);
-    if (Number.isFinite(rssKib) && rssKib >= 0) {
-      residentBytes.set(pid, Math.round(rssKib) * KIB);
-    }
-  }
-  return { parents, residentBytes };
-}
-
-function rootOfProcess(
+/** The one of `roots` this process stands below, or is. */
+export function rootOfProcess(
   pid: number,
   roots: ReadonlySet<number>,
   parents: ReadonlyMap<number, number>,
@@ -131,7 +84,7 @@ export async function processesUnder(
   const parents =
     process.platform === 'linux'
       ? await linuxProcessParents()
-      : parsePsProcessTable(await readPsProcessTable()).parents;
+      : parentsOf(await readProcessTable());
   const roots = new Set([root]);
   return new Set(pids.filter((pid) => rootOfProcess(pid, roots, parents) !== null));
 }
@@ -146,33 +99,33 @@ export async function childProcessIds(
   const parents =
     platform === 'linux'
       ? await linuxProcessParents(options)
-      : parsePsProcessTable(await (options?.readPsTable ?? readPsProcessTable)()).parents;
+      : parentsOf(await (options?.readTable ?? readProcessTable)());
   const children: number[] = [];
   for (const [pid, of] of parents) if (of === parent) children.push(pid);
   return children;
 }
 
 /**
- * The resident memory of each of `roots` and every process below it, summed per root, in bytes.
+ * The memory of each of `roots` and every process below it, summed per root, in bytes: what is resident on Linux, and
+ * the footprint on macOS.
  * The tree is followed by parent, not by process group: a test starts its children in groups of
  * their own, and a group sum would leave out the install or compiler that weighs the most.
  */
-export async function processTreeResidentBytes(
+export async function processTreeMemoryBytes(
   roots: ReadonlySet<number>,
   options?: ProcessTreeMemoryOptions,
 ): Promise<Map<number, number>> {
   const platform = options?.platform ?? process.platform;
   if (!isProcessTreeMemorySupported(platform)) return new Map();
   if (platform === 'darwin') {
-    const { parents, residentBytes } = parsePsProcessTable(
-      await (options?.readPsTable ?? readPsProcessTable)(),
-    );
+    const table = await (options?.readTable ?? readProcessTable)();
+    const parents = parentsOf(table);
     const sums = new Map<number, number>();
     for (const pid of parents.keys()) {
       const root = rootOfProcess(pid, roots, parents);
       if (root === null || (options?.below && root === pid)) continue;
-      const resident = residentBytes.get(pid);
-      if (resident !== undefined) sums.set(root, (sums.get(root) ?? 0) + resident);
+      const bytes = table.get(pid)?.memoryBytes ?? null;
+      if (bytes !== null) sums.set(root, (sums.get(root) ?? 0) + bytes);
     }
     return sums;
   }

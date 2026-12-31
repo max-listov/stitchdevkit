@@ -1,6 +1,6 @@
 import { extractEnvironmentFlag } from '../app/release-env-flag.ts';
-import { DEVKIT_SETUP_USAGE } from '../cli/setup-contract.ts';
-import { deployUsage } from '../transports/schemas.ts';
+import { DEVKIT_SETUP_USAGE } from '../cli/setup-usage.ts';
+import { deployUsage } from '../transports/deploy-usage.ts';
 import {
   DESKTOP_RELEASE_USAGE,
   DEVKIT_RELEASES_USAGE,

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { link, lstat, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnUnderTest, stopProcessGroup } from '../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../test/fixtures/temp-root.ts';
@@ -9,8 +9,16 @@ import {
   readBoundedRegularBytes,
   readBoundedRegularFile,
 } from '../src/bounded-file.ts';
+import { readPackageImportInventory } from '../src/package-import-inventory.ts';
 
 const roots = temporaryRoots();
+
+/** A program that links `file` a second time and takes the link away, without an end. */
+const linkChurn = (file: string, alias: string, ready: string): string => `
+import { linkSync, unlinkSync, writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(ready)}, 'ready');
+for (;;) { linkSync(${JSON.stringify(file)}, ${JSON.stringify(alias)}); unlinkSync(${JSON.stringify(alias)}); }
+`;
 
 test('hard-link churn changes ctime without changing the bounded file contents', async () => {
   const root = await roots('bounded-shared-inode-');
@@ -20,18 +28,10 @@ test('hard-link churn changes ctime without changing the bounded file contents',
   const content = `sha512-${Buffer.alloc(64).toString('base64')}`;
   await writeFile(file, content);
   const before = await lstat(file);
-  const worker = spawnUnderTest(
-    [
-      process.execPath,
-      '-e',
-      `
-import { linkSync, unlinkSync, writeFileSync } from 'node:fs';
-writeFileSync(${JSON.stringify(ready)}, 'ready');
-for (;;) { linkSync(${JSON.stringify(file)}, ${JSON.stringify(alias)}); unlinkSync(${JSON.stringify(alias)}); }
-`,
-    ],
-    { stdout: 'ignore', stderr: 'inherit' },
-  );
+  const worker = spawnUnderTest([process.execPath, '-e', linkChurn(file, alias, ready)], {
+    stdout: 'ignore',
+    stderr: 'inherit',
+  });
   try {
     await until(() => Bun.file(ready).exists());
     await untilRead(
@@ -62,6 +62,31 @@ for (;;) { linkSync(${JSON.stringify(file)}, ${JSON.stringify(alias)}); unlinkSy
   } finally {
     await stopProcessGroup(worker);
   }
+});
+
+test('an installed package is read while another project is installed from the same cache', async () => {
+  const root = await roots('installed-shared-inode-');
+  const file = path.join(root, 'lib/package-imports.json');
+  const ready = path.join(root, 'ready');
+  await mkdir(path.dirname(file));
+  await writeFile(
+    file,
+    JSON.stringify({ schema: 'devkit-package-imports/v1', imports: { zod: ['zod'] } }),
+  );
+  const worker = spawnUnderTest(
+    [process.execPath, '-e', linkChurn(file, path.join(root, 'cached'), ready)],
+    { stdout: 'ignore', stderr: 'inherit' },
+  );
+  const read = () => readPackageImportInventory(root, { dependencies: { zod: '4.6.7' } });
+  try {
+    await until(() => Bun.file(ready).exists());
+    for (let index = 0; index < 500; index++)
+      expect((await read()).imports).toEqual({ zod: ['zod'] });
+  } finally {
+    await stopProcessGroup(worker);
+  }
+  await rm(file);
+  await expect(read()).rejects.toThrow(/import-inventory-unavailable: ENOENT/);
 });
 
 test('shared-inode reads still refuse overlapping in-place writes', async () => {

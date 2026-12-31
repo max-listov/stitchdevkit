@@ -186,7 +186,7 @@ describe('automatic closed workItems collection', () => {
     );
     await writeFile(
       path.join(root, 'docs/backlog/in-progress/2026-12-05-moved.md'),
-      '---\ntitle: Moved Task\nstatus: in-progress\nworkItemId: 22222222-2222-4222-8222-222222222222\n---\n',
+      '---\ntitle: Moved Task\nstatus: in-progress\nid: g6sbl2l2\n---\n',
     );
     await git(root, 'add', '.');
     await git(root, 'commit', '--quiet', '-m', 'initial release');
@@ -199,7 +199,7 @@ describe('automatic closed workItems collection', () => {
     );
     await writeFile(
       path.join(root, 'docs/backlog/done/2026-12-05-moved.md'),
-      '---\ntitle: Moved Task\nstatus: done\ncompleted: 2026-12-05 12:00 +00:00\nworkItemId: 22222222-2222-4222-8222-222222222222\n---\n',
+      '---\ntitle: Moved Task\nstatus: done\ncompleted: 2026-12-05 12:00 +00:00\nid: g6sbl2l2\n---\n',
     );
     await writeFile(
       path.join(root, 'docs/backlog/done/2026-12-05-added.md'),
@@ -218,7 +218,7 @@ describe('automatic closed workItems collection', () => {
     expect(collected.status).toBe('collected');
     expect(collected.items.map((item) => item.workItemId)).toEqual([
       '2026-12-05-added',
-      '22222222-2222-4222-8222-222222222222',
+      'g6sbl2l2',
     ]);
     expect(
       collected.items.every((item) => item.snapshot.revision.startsWith('blob:')),
@@ -307,12 +307,12 @@ describe('automatic closed workItems collection', () => {
     /* Card closed in v1..v2 window (at 10:00 — minute-floored lower bound matches 10:00:30 commit!). */
     await writeFile(
       path.join(companionRoot, 'docs/backlog/done/2026-12-05-in-window.md'),
-      '---\ntitle: In Window\nstatus: done\ncompleted: 2026-12-05 10:00 +00:00\nworkItemId: 33333333-3333-4333-8333-333333333333\n---\n',
+      '---\ntitle: In Window\nstatus: done\ncompleted: 2026-12-05 10:00 +00:00\nid: l2j1acf1\n---\n',
     );
     /* Card closed later (11:45 — after v2, inside v2..v3). */
     await writeFile(
       path.join(companionRoot, 'docs/backlog/done/2026-12-05-future.md'),
-      '---\ntitle: Future\nstatus: done\ncompleted: 2026-12-05 11:45 +00:00\nworkItemId: 44444444-4444-4444-8444-444444444444\n---\n',
+      '---\ntitle: Future\nstatus: done\ncompleted: 2026-12-05 11:45 +00:00\nid: kcyvgav8\n---\n',
     );
     /* Malformed card is skipped fail-open without aborting valid cards. */
     await writeFile(
@@ -328,9 +328,7 @@ describe('automatic closed workItems collection', () => {
       now: new Date('2026-12-05T12:15:00.000Z'),
     });
     expect(olderDeploy.status).toBe('collected');
-    expect(olderDeploy.items.map((item) => item.workItemId)).toEqual([
-      '33333333-3333-4333-8333-333333333333',
-    ]);
+    expect(olderDeploy.items.map((item) => item.workItemId)).toEqual(['l2j1acf1']);
     expect(olderDeploy.items[0]?.repositoryId).toBe('example/sample-dev');
 
     /* Releasing HEAD=v3 since v2 collects the 11:45 card cleanly. */
@@ -341,9 +339,33 @@ describe('automatic closed workItems collection', () => {
       now: new Date('2026-12-05T12:15:00.000Z'),
     });
     expect(latestDeploy.status).toBe('collected');
-    expect(latestDeploy.items.map((item) => item.workItemId)).toEqual([
-      '44444444-4444-4444-8444-444444444444',
-    ]);
+    expect(latestDeploy.items.map((item) => item.workItemId)).toEqual(['kcyvgav8']);
+
+    /* More than a release holds: the oldest that another project waits for stays, and what is cut is named. */
+    const done = path.join(companionRoot, 'docs/backlog/done');
+    const card = (completed: string, asked: string) =>
+      `---\ntitle: One of many\nstatus: done\ncompleted: 2026-12-05 ${completed} +00:00\nrequested-by: ${asked}\n---\n`;
+    await writeFile(path.join(done, 'z-awaited.md'), card('11:00', 'example/product'));
+    await writeFile(path.join(done, 'a-own.md'), card('11:01', 'example/sample'));
+    for (let n = 0; n < 63; n += 1)
+      await writeFile(path.join(done, `m-${n}.md`), card('11:30', 'somebody'));
+    const window = {
+      repositoryRoot: sourceRoot,
+      sha: v3,
+      previousSha: v2,
+      now: new Date('2026-12-05T12:15:00.000Z'),
+    };
+    const crowded = await collectClosedWorkItems(window);
+    const names = crowded.items.map((item) => item.workItemId);
+    expect(names).toHaveLength(64);
+    expect(names).toContain('z-awaited');
+    expect(names).toContain('kcyvgav8');
+    expect(crowded.omitted).toHaveLength(2);
+    expect(crowded.omitted).toContain('example/sample-dev:docs/backlog/done/a-own.md');
+    const said: string[] = [];
+    await collectAutoReleaseIntent({ ...window, report: (line) => said.push(line) });
+    expect(said).toHaveLength(1);
+    expect(said[0]).toStartWith('the release names 64 of 66 closed tasks; not in it: ');
 
     /* V2 intent accepts auto-collected; sealing verifies digest integrity. */
     const sealed = sealReleaseIntentDeclaration({

@@ -34,6 +34,7 @@ export {
   type OpenEnumValue,
   type UnknownEnumValue,
 } from './contract/node-contract-shape.ts';
+export { type HostAppsPlatformPaths, hostAppsPlatformPaths } from './host-apps/paths.ts';
 export {
   type NodeEvent,
   type NodeEventPage,
@@ -164,3 +165,17 @@ export {
   CompatibleHostAppsConditionalReadResultSchema,
   type CompatibleHostAppsSnapshot,
 } from './read-only/read-only-host-apps-contract.ts';
+export type { NodeReleaseCommit } from './release-history/commit-contract.ts';
+export type { ReleaseFailureNote } from './release-history/failure-note-contract.ts';
+export {
+  NODE_RELEASE_NEWS_SCHEMA_ID,
+  type NodeReleaseNews,
+  NodeReleaseNewsSchema,
+  type ReleaseNewsReading,
+  readReleaseNews,
+} from './release-history/news-contract.ts';
+export type { PackageUse, PackageUses } from './release-history/package-uses-contract.ts';
+export type {
+  UpcomingRelease,
+  UpcomingReleases,
+} from './release-history/upcoming-contract.ts';

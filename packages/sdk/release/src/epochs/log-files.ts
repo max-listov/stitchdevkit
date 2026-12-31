@@ -13,7 +13,6 @@ import {
 import { routeLogSources } from '../node/route/route-logging.ts';
 import type {
   BlockedLogFile,
-  ExtraLogDeclaration,
   JournalLogSource,
   LogFile,
   LogFileAction,
@@ -22,6 +21,7 @@ import type {
   LogRefusalReason,
 } from './baseline-contract.ts';
 import { epochStoreRoot } from './baseline-store.ts';
+import type { ExtraLogDeclaration } from './declaration-contract.ts';
 import {
   inspectLogFile,
   isBelowAnyRoot,

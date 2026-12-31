@@ -1,5 +1,174 @@
 # Changelog
 
+## 0.338.0 — 2027-01-01
+
+A node whose run queue is never empty updates DevKit now, and a check that only looks at a screen no longer holds a place others wait for. A document can show an interface that is not built yet. The quality check refuses a Swift popover that grows out of the screen.
+
+### ⚠️ Breaking changes
+
+**Who must act:** Repositories with source in folders called `build`, `dist`, `vendor` or `.next`, repositories with Swift that show an `NSPopover` themselves, services that let other programs in with `createLocalClientStore`, documents with a `question` block, documents with a chart of the kind `parts`, programs that show documents or read `devkit doc check --json`, evidence copied from another task, documents in `research/`, `decisions/` and `architecture/`, projects that release with `conductPublication`, products that prove an installer of their own with `devkit installable prove`, projects that deploy with `stitchdevkit/release` on a StitchKit before 0.155.0, code that calls `wireServiceFailureOf` or passes `lockfileIntervalMs` to `startDesktopDevOwner`, and programs that read `devkit release-history --json` or `devkit run history --json`. What each of them sees and does is in [CONSUMER_BREAKING_CHANGES.md](./CONSUMER_BREAKING_CHANGES.md).
+
+- Refuse `show(relativeTo:…)` of `NSPopover` in Swift, with the new rule `swift-popover-by-hand` of `devkit quality check` ([quality/README.md](./quality/README.md#swift)).
+  - `// popover-place: <reason>` explains a direct call.
+- Refuse a service that lets other programs in and keeps their rights in a shape of its own, with the new rule `client-rights-by-hand` of `devkit quality check` ([quality/README.md](./quality/README.md#the-rights-of-other-programs)).
+  - `defineAccess` and `createLocalAccessStore` of StitchKit declare and ask for a right with its place, action and end. `rules.deferred` takes the rule with a reason.
+- Refuse a `question` block in a document: it is drawn and answered only in the answer of an agent ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md#strict-parsing-and-markdown-checking)).
+- Know the block `mockup`, whose text is HTML and not JSON. Every view in `rules.documentBlocks.views` has to say whether it draws it ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md#a-mockup)).
+- Give a row of a `bars` chart one number or its parts, and refuse the kind `parts` in a document ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md#a-chart)).
+- Keep a release made in parts as one record. `conductPublication` takes the whole plan with `from` and `until`, requires `publishStage`, and can end as `paused`; `conductedStagesFrom` is removed ([release-observation.md](../../docs/architecture/release-observation.md#a-release-made-in-parts)).
+  - Only the last stage of the plan writes `verified`. A second try after a failure is still a second record.
+- Refuse a research, a decision or an architecture document that does not say what it is and how it stands. Any word passed before ([document-status.md](../../docs/architecture/document-status.md)).
+  - Only documents written or changed from 2026-12-30 on are refused. The earlier ones are counted, and `devkit doc status` lists them.
+- Refuse evidence whose manifest names another task than its folder, in `devkit quality evidence` and `devkit quality check` ([task-evidence.md](../../docs/architecture/task-evidence.md#quality-gate-enforcement)).
+- List copies of releases made on other machines in `devkit release-history`, `--json` too, with the field `copy` and the outcome `unknown`. `readNodeReleases` and `node-release-history-read` answer them only when asked with `copies` ([release-history.md](../../docs/architecture/release-history.md#copies-of-the-releases-of-other-machines)).
+- Take `workItemId` and `handoffId` out of `TaskCard`, and the answer `native-handoff` out of `devkit quality reply-to`: a task has one number, its `id` ([document-id.md](../../docs/architecture/document-id.md)).
+  - A release names a task by that `id`, and by its file when it has none. `workItemId` in the header is no longer read.
+- Refuse a header that does not begin with `title` and `description`, or has its `id` above another field, in `devkit doc check` and `devkit quality check`. `devkit doc order --write` puts them all in order ([document-id.md](../../docs/architecture/document-id.md#the-order-of-a-header)).
+- Answer `id` in `TaskCard`, and `ids` and `linksNotChecked` in `document-check/v1` of `devkit doc check --json`: `TaskCardSchema` and `DevkitDocOutputSchema` of an earlier DevKit refuse them.
+- Answer `batches` in `readNodeQueue()` and `devkit queue --json`: `NodeQueueSnapshotSchema` of an earlier DevKit refuses it.
+- Answer `compressor` in `readNodeQueue()` and `devkit queue --json`: `NodeQueueSnapshotSchema` of an earlier DevKit refuses it.
+- Answer `id` for each waiting run in `readNodeQueue()` and `devkit queue --json`: `NodeQueueWaiterSchema` of an earlier DevKit refuses it.
+- Rename the statuses `open` and `concluded` of `ResearchStatusSchema` to `waiting` and `completed`.
+- Answer `sections`, `statuses`, `reviews` and `headers` in `document-check/v1` of `devkit doc check --json`: `DevkitDocOutputSchema` of an earlier DevKit refuses it.
+- Read the files of Git in folders called `build`, `dist`, `vendor` and `.next` in `devkit quality check` and `devkit quality owner-leaks` ([quality/README.md](./quality/README.md#folders-called-like-build-output)).
+  - What Git ignores is output and stays unread. The name decides only in a tree without Git.
+- Answer `flakes` in `NodeRunHistory` and in `run-history/v1` of `devkit run history --json`: the schema of an earlier DevKit refuses it.
+- Keep the usual time of a run for each repository of a project, and list them apart with `repository` in `run-history/v1` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+- Remove `wireServiceFailureOf` from `stitchdevkit/release`: `extractWireServiceError` and `classifyWireFailure` of `@stitchwire/client` read an error of any installed copy of the client.
+- `devkit installable prove` has one more check, `refused-download`: an installer that asks the web gives the same reason when curl tells of a 404 with its exit code and when it does not ([installable-release.md](../../docs/architecture/installable-release.md#prove-the-installer)).
+- Remove the option `lockfileIntervalMs` of `startDesktopDevOwner`: the owner is told when a lockfile changes.
+- Require StitchKit 0.155.0 or later where an entry that bundles `stitchdevkit/release` is built.
+
+### Added
+
+- Let one session start the runs of a repository several sessions write in, with `devkit batch open` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#one-session-starts-the-runs-of-a-batch)).
+  - The others are refused before the line, from a copy of the tree too. Runs without a place and the labels named with `--open-to-all` go as before.
+  - After `devkit batch check` heavy runs of other projects wait and are told until when.
+  - `devkit run guard` is a hook for the program an agent works in: it refuses a bare `tsc` where the repository has a common type check.
+- Close a task when its code is written, with `devkit task written`: its open acceptance goes word for word into one list of the batch ([task-cards.md](../../docs/architecture/task-cards.md#one-list-of-checks-for-a-batch)).
+  - Every item says what proves it: words, or a run that ticks it by itself when it passes.
+- Refuse a tag while a check of that list is open, or was proven on another tree, in the release of a library and with `devkit task shippable` ([task-cards.md](../../docs/architecture/task-cards.md#a-release-waits-for-the-list)).
+  - What is seen only after the release holds nothing and is counted.
+- Tell a program at once that a run has ended, with `followNodeRunChanges` and `readNodeRunChanges` of `stitchdevkit/release/run-observation` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-program-is-told-that-a-run-has-ended)).
+  - A program that was off goes on from its last cursor and gets what it missed, up to 30 days back.
+- Link to a document of another repository from a text, as `[title](owner/repository:<task>.md)` or `[title](owner/repository:docs/<path>.md)` ([document-media.md](../../docs/architecture/document-media.md#cli-commands-devkit-doc)).
+- Give every document and task of a private working repository a number that never changes, in the field `id` ([document-id.md](../../docs/architecture/document-id.md)).
+  - A repository that checks itself with an earlier DevKit gets none until it is updated: that version refuses the field. A task in `docs/outbox/` gets none either: the project it goes to gives it.
+  - Only a repository with `identity.policy: own-private` has them. In a public one and in the source a client reads nothing is written, and the field `id` is refused.
+- Put the header of every document in one order with `devkit doc order --write`: `title`, `description`, the rest as it was written, and the number on the last line ([document-id.md](../../docs/architecture/document-id.md#the-order-of-a-header)).
+- Read a work whose header describes its own fields with `readWorkFile(text)` of `stitchdevkit/quality/work-file` ([work-file.md](../../docs/architecture/work-file.md)).
+- Finish the evidence of a task from its shots with `devkit evidence build` ([task-evidence.md](../../docs/architecture/task-evidence.md#devkit-evidence-build)).
+- Keep an encrypted copy of the work no remote has on another machine, with `devkit backup` ([work-backup.md](../../docs/architecture/work-backup.md)).
+  - Nothing in a repository is written, not even its index. Secrets are told by their name, left out and listed. An hour without changes adds nothing.
+  - The settings `work-backup` and `work-backup-leave-out` name the store, the key, the limits and what is not copied.
+- Follow a live log without asking for it: `followTargetLogs` and `followObservedTargetLogs` of `createRuntimeOwnerWireClient`, and `followHostAppsLogs` for managed applications ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md#following-a-log)).
+- Say which hosts this machine can release to only while an ssh agent of another computer answers, with `devkit doctor --release-hosts` ([managed-deployment.md](../../docs/architecture/managed-deployment.md#how-devkit-enters-a-host-over-ssh)).
+- Read only the changed files again in `devkit quality check`; `--fresh` reads all of them ([quality/README.md](./quality/README.md#a-check-does-not-read-unchanged-files-again)).
+  - A clean file is known by its content, the rules and the code of DevKit. A finding is never answered from the memory.
+- Hear of each release at once, with the release in the signal: `node-release-news/v1` on the topic of the node, for deployments, publications and failures ([release-observation.md](../../docs/architecture/release-observation.md#a-release-that-arrives-without-asking)).
+- Say why a release failed with `devkit release-history note`, and read it with the release and in the signal ([release-history.md](../../docs/architecture/release-history.md#why-a-release-failed)).
+- Say which commits a release brought: `commitSubject`, `commitCount` and `commits` in the release history, for deployments and publications ([release-history.md](../../docs/architecture/release-history.md#what-a-record-holds)).
+- Say what waits for a release: `devkit release-history upcoming`, and `upcoming` of `node-release-history-read` ([release-history.md](../../docs/architecture/release-history.md#what-waits-for-a-release)).
+- Say which version of a package each project of a machine asks for and which one it has, with `packages` of `node-release-history-read` ([release-history.md](../../docs/architecture/release-history.md#who-uses-a-package)).
+- Name the log and the receipt of a deployment: `logs` of a release asked for by `id`, and `liveLog` while it goes on, in the history and in the signal ([release-history.md](../../docs/architecture/release-history.md#what-a-record-holds)).
+- Start one run for any number of tasks: `--task` of `devkit run` and `devkit queue describe` had a limit of 20 ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#what-a-run-is-for-and-what-it-will-do)).
+- Say whether what a task needs published is published, with `devkit task published`, by the releases the machine knows ([task-result-publication.md](../../docs/architecture/task-result-publication.md#answered-by-the-release-history)).
+- Keep the releases of other machines after those machines are gone: the setting `take-releases-from` names them, and each release is read at its signal ([release-history.md](../../docs/architecture/release-history.md#taken-from-a-machine)).
+- Keep a deployment on the machine that launched it as well, from its start to its end, failed ones and rollbacks too ([release-history.md](../../docs/architecture/release-history.md#launched-onto-another-machine)).
+- Give a new node its readers and the topic of its releases at install: `devkit apps-install --node-observation-declaration <file>`, one file for every node of a fleet ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md)).
+- Show an interface in a document with the block `mockup`: a piece of HTML with its own style ([document-data-blocks.md](../../docs/architecture/document-data-blocks.md#a-mockup)).
+- Hear how each read of a node went on the wire with `onTrace` of `createNodeObservationWireDelivery` ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+- Say when a version came out with `publishedAt`, in the release history, in the publication journal and in `readNodePublications` ([release-observation.md](../../docs/architecture/release-observation.md#a-release-made-in-parts)).
+- List the research that waits for a decision, and the documents that do not say how they stand, with `devkit doc status` ([document-status.md](../../docs/architecture/document-status.md#the-list)).
+- Say in the step of `devkit task` and `devkit doc check` which task or document it was about ([devkit-cli.md](../../docs/architecture/devkit-cli.md#what-a-command-did-for-the-program-that-started-it)).
+- Count what was taken from a research with `readResearchPlan`: its items, which of them were measured before and after or rejected, and the share of them. `devkit doc check` refuses an item that is ticked without both numbers ([document-status.md](../../docs/architecture/document-status.md#what-was-taken-from-a-research)).
+- Say in the header of a document who has read it, with the rows of `reviews` ([document-status.md](../../docs/architecture/document-status.md#who-has-read-it)).
+- Require sections of the text of a task with `rules.requiredSections` of the passport, such as `origin` ([passport.md](../../docs/architecture/passport.md#rulesrequiredsections--the-sections-a-live-task-must-have-from-a-threshold)).
+- Let a run that mostly waits for a screen, a phone or a virtual machine take the place of that resource, and no ordinary one ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-light-run-takes-the-place-of-its-resource)).
+- Start no run beside another one on an overloaded machine ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#no-run-starts-on-an-overloaded-machine)).
+  - The new setting `load-limit` is the load average for each processor from which a run waits, 4 unless set. 0 asks nothing.
+  - The new setting `swap-limit` does the same from so many gigabytes of used swap, while the machine still writes to it. It asks nothing unless set.
+- Let the runs that fit go before one whose memory is not free ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#no-run-starts-on-an-overloaded-machine)).
+  - It is passed for half an hour at most. Then no other run starts until it has its turn. One that was raised, or whose delivery goes first, is not passed.
+- Hold new runs and stop the newest one before a Mac runs out of room for compressed memory ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#the-newest-run-is-stopped-before-the-mac-is)).
+  - From 40% a new run waits beside another one until the share is below 30%. From 60% nobody starts and the newest run of the queue is stopped, with the reason in its output and as `aborted` in the history.
+- Stop a run on a Mac whose processes hold more memory than the new setting `run-memory-limit` says ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-run-on-a-mac-has-a-limit-too)).
+  - The run says `run-memory-exceeded` with the figures and the largest process. A run that names more with `--memory-mb` may hold that much. No run is stopped unless the setting is set.
+- Name who loads the machine beside the queue when a run waits for the load.
+- Refuse a run at once when a check is known to fail on the same files, with `devkit run --unless-failed <label>` ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-run-is-not-started-behind-a-check-known-to-fail)).
+  - It ends with code 75 and `run-check-known-failed`. Files nobody checked let the run go on.
+- Say when a run ends otherwise than the last one on the same files. The run says `flake` at its end, and `devkit run history` and `readNodeRunHistory()` count them, for the runs kept before too ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+- Export the contract of a CI run alone from `stitchdevkit/release/ci-run`, safe for a browser. A program that only shows a CI run loaded 14.5 MB of `stitchdevkit/release/contracts` for it, and loads 1.2 MB now ([package-boundaries.md](../../docs/architecture/package-boundaries.md)).
+- Export `hostAppsPlatformPaths` from `stitchdevkit/release/read-only` and `RuntimeResourceSchema` from `stitchdevkit/release/node-control`. A resident program that needed only a path loaded all of `stitchdevkit/release`, about 90 MiB of memory more ([package-boundaries.md](../../docs/architecture/package-boundaries.md)).
+- Replace a waiting run when its session starts the same command again ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-check-started-again-replaces-the-one-that-waits)).
+- Keep short runs that take 1.5 processors or more out of the place for short runs ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#short-runs-do-not-wait-for-long-ones)).
+  - They still go before the long runs. The new setting `short-place-cores` changes the number, and 0 asks nothing.
+- Count the parts of a check that passed in several runs of one delivery together, and answer the same for a board with `answerCheck(check, runs)` ([task-cards.md](../../docs/architecture/task-cards.md#a-task-that-waits-for-a-run)).
+
+### Changed
+
+- Hold 3 to 4 MB in a waiting `devkit run` instead of about 57: while its turn is not near, its process is a bare Bun, and `devkit run` again when it comes ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-waiting-run-sleeps-without-its-program)).
+  - The PID, the output, the exit code, the waiting time and the step it is shown as stay the same. The next in the line stay awake.
+- Update `@stitchwire/client` to the one that takes only the small parts of StitchKit it uses. It adds about 13 MB to a program instead of 34.
+- Update `stitchkit` to 0.155.0. On a Mac the question whether a process still lives no longer starts a `ps`.
+- Start a release runner with the command it is asked and not with all of them ([package-boundaries.md](../../docs/architecture/package-boundaries.md#a-runner-loads-the-command-it-is-asked)). `lock-file` took 0.56 seconds of a processor on one server and takes 0.18, and each release asks several such questions.
+- Look for builds outside the queue of a Mac without `ps`. Every active run and `devkit doctor` started one each second they measured. `ps` is asked only when a program of another account may be a build. The memory of such a build is now its footprint.
+- Read the memory, the start and the processor time of a launchd job from `libproc`. The snapshot of the applications started a `ps` for each of them.
+- Take a place as soon as it is given back. The next run asked every five seconds, and the place stood empty meanwhile.
+- Wait for what changes instead of asking for it by the clock ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#one-line-for-the-node-in-the-order-the-place-is-given)).
+- Take one more record of a release into the index of a node without reading the index again ([release-observation.md](../../docs/architecture/release-observation.md#node-delivery-index)).
+- Start runs beside others one by one, at least 15 seconds apart, each judged by the load as it is then ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#no-run-starts-on-an-overloaded-machine)).
+
+### Fixed
+
+- Count memory promised to a run that has just started as taken, on a machine without budgets ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#no-run-starts-on-an-overloaded-machine)).
+- Put a new field under the whole description of a document, when the description has an empty line in it. `devkit quality stamp` and `devkit task` wrote the field between its paragraphs, and the header could not be read.
+- Take the name of the account from the machine and not from the variable `USER`. Without the variable, as in a service or a timer, the account was `unknown`: the timers of a user could not be asked, and a request of `devkit apps` was written down under that name.
+- Install a private release on macOS 27.3. Its curl 8.14.1 with `--retry` ends with 0 after a 404, so the shared `install.sh` took a file it had not got for a downloaded one, never asked `gh` and blamed the signature. It now judges an answer by its HTTP code too.
+  - A release made before has the old `install.sh` in it. The next release of the product brings the new one.
+- Know a dependency as published when the release named it by its file. `devkit task` asked the history of releases for UUIDs only, so a task without one waited for good after it was out.
+- Start a run when the resource it waits for is free ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#a-waiting-run-sleeps-without-its-program)).
+- Write a draft for another project with `devkit task new --backlog docs/outbox/<recipient>` where drafts lie, `docs/outbox/<recipient>/<task>.md`. It went into a folder `inbox` below, and the command ended with `task-not-found` after it had written the file.
+- Name the closed tasks a release has no room for. A release holds 64, and the rest was cut by file name without a word, so a project that waited for one of them was not told ([release-observation.md](../../docs/architecture/release-observation.md)).
+- Leave a `package.json` in a folder of fixtures alone in `devkit preview add` and `retire`, with a lockfile or without ([dev-delivery.md](../../docs/architecture/dev-delivery.md)).
+- Give a plan opened with its own `progressRoot` a number and a name of its own. Inside `devkit run` it took those of the run around it, which is kept in another root.
+- Keep one open lock file in a waiting run on a Mac, however often it sleeps. Each sleep left copies.
+- Read the log file of a target and of an operation without repeating the end of a line, and past a line longer than one page ([host-apps-operator.md](../../docs/architecture/host-apps-operator.md#following-a-log)).
+- Go on from the cursor an empty journal was answered with, instead of calling the first entries of the unit `truncated`.
+- Restart a desktop app under development when its lockfile is written at the moment it is read ([desktop-dev-supervisor.md](../../docs/architecture/desktop-dev-supervisor.md)).
+- Read the log of a release past a line longer than one page ([release-observation.md](../../docs/architecture/release-observation.md#a-running-stage-has-a-log)).
+- Remove what Next.js left in a sleeping stand, whatever its directory is called ([dev-stands.md](../../docs/architecture/dev-stands.md#what-nextjs-left-in-a-stopped-stand)).
+- Run a plan of several steps in one systemd unit. Each step opened the unit of the run again under the same name, and a run failed at random between two steps that had passed: `Unit devkit-run-….scope was already loaded`.
+- Keep the runtime switches of the resident reader from the programs it starts. They ran without the timed garbage collection too.
+- Say the code of a refusal once in the `reason` of a release. A deployment refused for its gate read `release-gate-unproven: release-gate-unproven: …`, in the release history and in every message made of it.
+- Find a task that another session moves at this moment. It stands in two folders for some milliseconds, and `devkit task take` of the second session was refused with `task-ambiguous` instead of being told who has it.
+- Keep a header readable whose lists are not indented. `devkit quality stamp` put a new field between the name of the list and its rows, and a new participant above the earlier ones, and the header was no YAML any more.
+- Generate a Prisma client every account can read. `devkit prisma generate` left its files `0600`, so a service with a `User=` of its own stopped with `EACCES` on what root had generated ([prisma-generation.md](../../docs/architecture/prisma-generation.md#watch-safe-atomic-replacement)).
+  - A client left so by an earlier version is opened by the next `devkit prisma generate`, also when it is current.
+- Keep the mode of `package.json`, `.passport.json`, `biome.json` and the other files of a project that `devkit preview`, `devkit consumer update` and `devkit quality` edit: they became `0600`.
+- Install packages so that every account can read them, whatever the `umask` of the shell. `devkit deps`, `devkit preview`, `devkit consumer update` and `devkit vendored` closed `node_modules` and the package cache of the machine to a service with a `User=` of its own.
+- Write a run with a plan of steps once into `history/runs/*.jsonl`. Its plan wrote a line without `usage` a moment before the run wrote its own, so a program that read the files itself counted the run and its time twice ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md#how-long-the-runs-of-a-label-take)).
+- Tell the tasks that wait for a run its result when the run stands in a copy of the tree: they are looked for where the machine keeps the project of `--project`, and a project found nowhere is said.
+- Refuse a document whose header is not YAML in `devkit doc check` and `devkit quality check`, with the line and the value in quotes ([document-media.md](../../docs/architecture/document-media.md#devkit-doc-check)).
+- Leave an item closed by hand out of the runs a task waits for, so the task no longer stands as `checking`.
+- Say which DevKit answers when `devkit quality`, `doc`, `doctor`, `verify`, `land` or `installable` runs as the older one of a project ([devkit-cli.md](../../docs/architecture/devkit-cli.md)).
+- Answer a request the traffic switch took a moment before it handed over or stopped ([traffic-switch.md](../../docs/architecture/traffic-switch.md)).
+- Update a node while its runs work and wait. `devkit update` waited until no process of the previous version was left and counted the runs that only stood in line, so a busy node refused with `node-update-previous-writers-alive` each time ([node-control-plane.md](../../docs/architecture/node-control-plane.md#runs-pass-the-switch)).
+  - The version that is installed does the update, so a node gains this with the update after the one to 0.338.0.
+- Name a file written into a new directory right after the directory was made. An observation of a worktree began to watch the directory a moment later and never told of the file ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+- Let a node read its own release history over StitchWire. A program that read every node was refused with `wire-service-denied` on the one it runs on, until the node named itself in `observationService.callers` ([node-control-plane.md](../../docs/architecture/node-control-plane.md)).
+  - The installer and `node-service-declare` add the node to the declaration. The profile stays as it is, and one that names the node already declares it once.
+- Open a record of the publication journal once in `readNodePublications`. A program that asked every three seconds decoded and checked the records of a day each time, 41 ms of a processor on a busy node and 3 ms now ([release-observation.md](../../docs/architecture/release-observation.md#publications-in-flight)).
+- Ask the kernel alone whether a run holds its place in `readNodeQueue`. On macOS each holder started a `ps` at every reading, though its lock had already said that it lives.
+- Verify an installed DevKit while another project installs from the same Bun cache. The new hard link moved the `ctime` of its files, and the check refused with `devkit-package-import-inventory-unavailable`, which now names its reason.
+- Read the processes of a Mac from `libproc` when a run, a shard or a compiler place is weighed. Each of them started a `ps` once a second. A process of another account counts as a link of the tree without a memory of its own, unless root asks.
+- Leave the registry of the run places alone when an attempt of a waiting run changes nobody in it, and let the reader of a node pass over its sources at most once a second. Each waiting run rewrote the registry every five seconds, and with 33 of them the reader took 14 % of a core.
+- Measure the heavy work outside the queue in one window of six while a run works. Every run read all processes of the machine without a pause, which took 5 % of a core for a run that slept.
+- Weigh a run, a shard and a compiler place on macOS by the footprint of its processes. macOS compresses memory, and a Swift build that held 9.4 GB was measured at 4.7, so the queue started it where it did not fit.
+- Read the queue once a second without starting `sysctl` each time and without parsing deliveries nobody has written since ([shared-run-admission.md](../../docs/architecture/shared-run-admission.md)). A window that followed the queue on a Mac started about a hundred commands in 90 seconds.
+- Read the processes of a Mac once for everybody who asks at the same moment. The reader of a node started a `ps` for each of its services at once, and they raised the load the queue is held by.
+- Pass over a folder beside the repository that the account may not read, instead of failing `devkit quality owner-leaks` and `quality check` with `EACCES` ([quality/README.md](./quality/README.md)).
+
 ## 0.337.0 — 2026-12-29
 
 A stopped build of a compiled program left a file of about a hundred megabytes in the middle of a repository. The quality check now refuses every way to compile a program there, and the release history links each release to its page.
@@ -22,7 +191,7 @@ A stopped build of a compiled program left a file of about a hundred megabytes i
 ### Added
 
 - Write, take, put off, close, freeze and tick a task with one command, `devkit task`. The folder, `status`, dates and journal change together or not at all ([task-cards.md](../../docs/architecture/task-cards.md#moving-a-task)).
-  - `done` is refused with every item that is open, whatever the repository asks of its tasks, and `take` with the session that already does the task.
+  - `done` is refused with every item that is open, whatever the repository asks of its tasks, and `take` with the session that already does the task. Both take `waiting-on` out of the header.
   - The signature comes from the session the command runs in. The session that took a task closes it without a second row.
 - Tell a task that is being written from one that waits for a shared check, with `devkit task check` and the field `checked-by` ([task-cards.md](../../docs/architecture/task-cards.md#a-task-that-waits-for-a-run)).
   - The run writes its result into every task that waits for it. Green ticks the items and closes the task, red returns it, and a failed part of others changes nothing.

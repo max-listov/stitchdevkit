@@ -16,6 +16,7 @@ import { declaredVocabulary } from './document-vocabulary.ts';
 import { inspectTaskBody } from './task-body-contract.ts';
 import { STATED_STAGES } from './task-header-fields.ts';
 import { inspectOwnerWitness } from './task-owner-witness.ts';
+import { inspectRequiredSections } from './task-sections.ts';
 
 type Entries = ReturnType<typeof participantsOf>;
 
@@ -35,7 +36,6 @@ export function inspectLifecycleLanes(scan: FileScan): LifecycleReading {
   const journal = inspectBacklogJournalLane({
     file,
     text,
-    frontmatter: scan.frontmatter,
     lines: scan.lines,
     entries,
     stage,
@@ -94,6 +94,14 @@ export function inspectTaskObligations(scan: FileScan, reading: LifecycleReading
     if (vocabulary !== null && STATED_STAGES.includes(stage) && !brokenHeader)
       scan.findings.push(
         ...inspectOwnerWitness(file, text, vocabulary, settings.ownerNames ?? []),
+      );
+    if (vocabulary !== null && !brokenHeader)
+      scan.findings.push(
+        ...inspectRequiredSections(file, text, {
+          required: settings.requiredSections,
+          vocabulary,
+          stage,
+        }),
       );
     if (vocabulary !== null)
       scan.findings.push(

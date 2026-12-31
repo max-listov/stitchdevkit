@@ -4,14 +4,12 @@ import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { explainSwitchTraffic } from '../src/adapters/systemd-switch-explain.ts';
 import type { ManagedBootProbe } from '../src/contract/boot-probe.ts';
 import type { ReleaseObservationIdentity } from '../src/contract/observation.ts';
+import { TRAFFIC_SWITCH_DEFAULT_PAUSE_MS } from '../src/contract/single-instance.ts';
 import { readThisNodeDeploymentTraffic } from '../src/deployment/deployment-traffic.ts';
 import { ManagedApplicationReleaseDeclarationSchema } from '../src/managed-application/managed-application-release-schema.ts';
 import { bunApiRole, nextAppRole } from '../src/managed-application/role-presets.ts';
 import { createStandbySystemdUnits } from '../src/supervisor/systemd-standby-units.ts';
-import {
-  TRAFFIC_SWITCH_DEFAULT_PAUSE_MS,
-  TRAFFIC_SWITCH_MAX_PAUSE_MS,
-} from '../src/traffic-switch/contract.ts';
+import { TRAFFIC_SWITCH_MAX_PAUSE_MS } from '../src/traffic-switch/contract.ts';
 import { switchServiceFindings } from '../src/traffic-switch/node-services.ts';
 import { boundManagedApplicationRelease } from './fixtures/bound-release-project.ts';
 import {

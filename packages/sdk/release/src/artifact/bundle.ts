@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { RELEASE_ARTIFACT_DIRECTORY } from '../../../src/accountability/schemas.ts';
+import {
+  RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY,
+  RELEASE_ARTIFACT_DIRECTORY,
+} from '../../../src/accountability/schemas.ts';
 import { sha256Hex } from '../../../src/canonical-json.ts';
 import { assertNoConsumerDevDeliveryForRelease } from '../../../src/consumer-dev-delivery.ts';
 import { targetsRequireDarwinNative } from '../../../src/darwin-native-targets.ts';
@@ -29,9 +32,6 @@ import {
 import { writeArtifactChecksums } from './checksums.ts';
 import { LauncherContextSchema } from './launcher-evidence.ts';
 import { isSameOrAncestor, isStrictlyInside } from './project-containment.ts';
-
-/** Subdirectory under `.release-artifacts` holding per-runner deployment bundles. */
-export const RELEASE_ARTIFACT_DEPLOYMENTS_DIRECTORY = 'deployments';
 
 async function cleanArtifactRoot(artifactRoot: string): Promise<void> {
   if (path.basename(artifactRoot) !== RELEASE_ARTIFACT_DIRECTORY) {

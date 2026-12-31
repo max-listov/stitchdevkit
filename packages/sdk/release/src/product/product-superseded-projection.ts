@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { GitShaSchema, UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { ReleaseObservationIdentitySchema } from '../contract/observation.ts';
 import { ActiveReleaseControlSchema } from '../engine/control.ts';
-import { ReleaseCommandSchema, ReleaseStageSchema } from '../engine/schema-core.ts';
+import { ReleaseCommandSchema } from '../engine/release-command-name.ts';
+import { ReleaseStageSchema } from '../engine/schema-core.ts';
 import { RuntimePublicationEvidenceSchema } from '../runtime/publication-evidence.ts';
 
 /**

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { writeFileExactMode } from '../../src/exact-mode-file.ts';
+import { thisAccountName } from '../../src/this-account.ts';
 import { createSystemdSupervisor } from '../src/adapters/systemd.ts';
 import { resolveReleaseObservationIdentity } from '../src/contract/observation.ts';
 import { SystemdManagedPolicySchema } from '../src/contract/systemd-policy.ts';
@@ -223,7 +224,7 @@ describe('devkit check asks the bound node whether its units reach their directo
   });
 
   test('the node answers the directory its profile grants and the account it has', async () => {
-    const me = userInfo();
+    const me = { ...userInfo(), username: thisAccountName() };
     const root = await tempRoot('devkit-node-directories-');
     const files = path.join(root, 'files');
     await mkdir(files);
@@ -269,7 +270,7 @@ describe('devkit check asks the bound node whether its units reach their directo
   });
 
   test('the node answers it as `apps deployment-directories`, in the form the check asks it', async () => {
-    const me = userInfo();
+    const me = { ...userInfo(), username: thisAccountName() };
     const nodeRoot = await tempRoot('devkit-node-root-');
     const files = path.join(nodeRoot, 'files');
     await mkdir(files);

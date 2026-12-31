@@ -4,7 +4,7 @@ description: One self-contained package, separate public APIs and explicit insta
 type: architecture
 status: active
 created: 2026-08-09
-updated: 2026-12-25 07:55 +04:00
+updated: 2026-12-30 05:48 +04:00
 ---
 
 # Package boundaries
@@ -16,14 +16,15 @@ updated: 2026-12-25 07:55 +04:00
 | One managed application | `defineManagedApplicationRelease`, ordinary graph/probe/recovery declarations |
 | A multi-component release | `stitchdevkit/release`, an explicit component graph and transport |
 | A running application | `stitchdevkit/runtime`, runtime context and state publisher |
-| Observation without control | `stitchdevkit/release/read-only`, `stitchdevkit/release/read-only/wire-client` |
+| Observation without control | `stitchdevkit/release/read-only` (with `hostAppsPlatformPaths`, where a node keeps its files), `stitchdevkit/release/read-only/wire-client` |
 | An adapter or probe | `stitchdevkit/release/adapters` (including `createSystemdSupervisor`), `stitchdevkit/release/probes/mcp` (and HTTP/TCP/command probes from `stitchdevkit/release`) |
 | A node operator | `stitchdevkit/release/node-control` (revision publication, routes, route logging, node jobs, runtime plans and runtime owner contracts) |
-| A consumer's release publication engine | `stitchdevkit/release/publication` (`conductPublication`, `commandPublicationJournal`, `conductedStagesFrom`, `ConductedPublication`, `ConductedStage`) |
+| A consumer's release publication engine | `stitchdevkit/release/publication` (`conductPublication`, `commandPublicationJournal`, `ConductedPublication`, `ConductedStage`) |
 | A library publishing itself | `stitchdevkit/release/library` (`LibraryReleaseDeclaration`, `libraryReleaseStages`, `runLibraryStage`, `runLibraryRelease`, `libraryDeclarationRefusal`) |
 | A product an application installs | `stitchdevkit/release/installable` (`sealInstallableRelease`, `verifyInstallableRelease`, `proveProductInstaller`), `devkit installable` |
 | npm Trusted Publishing & provenance verification | `stitchdevkit/release/npm` (`publishTrustedNpmPackages`, `verifyTrustedNpmPackages`, `waitForNpmVisibility`, `inspectRegistryPackage`, `assertNpmProvenanceStatement`) |
 | Running a finite workload | `stitchdevkit/release/run-observation` (`runNodeWorkload`, queue and progress snapshots); the process-slot level (`admitRun`, `releaseRun`, `envelopedRunCommand`) is in `stitchdevkit/release` |
+| Showing a CI run | `stitchdevkit/release/ci-run` (`CiRunSummarySchema`, `NodeCiRunSnapshotSchema`), the contract alone and safe for a browser; `readCiRun` is in `stitchdevkit/release/run-observation` |
 | Log epochs | `stitchdevkit/release/epochs`, `stitchdevkit/primitives` (`parseEpochJournal`) |
 | Verifying the delivery | `stitchdevkit`: `verifyInstalledRelease` (the signed record and the archive), `devkit restore` |
 | Whose a directory is, and what its project looks like | `stitchdevkit/project` (`describeProject`, `readProjectPicture`), `stitchdevkit/project/browser` (the schemas of the answer) |
@@ -180,6 +181,7 @@ holds a resource and output rotation is something it does not express.
 | `packages/sdk/release/src/desktop-dev/vite-supervisor.ts` | long-lived Vite dev-server generation supervisor that freezes/replaces its process tree on silence or broken-page verdicts |
 | `packages/sdk/release/src/desktop-dev/bundle-runner-lifecycle.ts` | spawns a detached parent-exit watcher process that terminates the launched desktop app if the runner receives `SIGKILL` |
 | `packages/sdk/src/run-scratch-lsof.ts` | an `exit` and signal handler cannot wait for a promise: on a platform without `/proc` it asks `lsof` synchronously, while the runner is asynchronous |
+| `packages/sdk/src/this-account.ts` | the name of the account is asked where a value is built synchronously; `/usr/bin/id` is run once per process, bounded by 5 s, and starts nothing itself |
 | `scripts/live-log-wire-acceptance.ts` | an acceptance script: three long-lived services (the client stream is read by the runner) |
 | `scripts/packaged-runtime-owner-consumer.ts` | a long-lived service |
 
@@ -286,6 +288,18 @@ readers stay on their existing bounded installed commands until they have an equ
 method. A remote integration injects delivery selected by operator policy; a method call cannot
 provide a path, command, endpoint or fallback.
 
+
+### A runner loads the command it is asked
+
+A node starts the release runner for one line of answer (`lock-file`, `launcher-settings`), several times in one
+release, and every start builds the schemas of each module it loads. So a contract lies beside other contracts and
+not beside the code that carries it out, a command loads its half with `loadOnDemand`, and `package.json` says
+`"sideEffects": false`: a bundler leaves out the modules of the public list a project does not use. No module of the
+package may be imported for its effect alone, because such an import would be left out too.
+`release/test/a-runner-starts-without-the-commands-it-was-not-asked.test.ts` names the modules a start may not hold.
+
+A runner for Linux targets only is split into files. One that names no targets, or a Mac among them, is one file,
+because the native parts of StitchKit are found beside it, and its start costs about half as much again.
 
 ## Checking a candidate before a release
 

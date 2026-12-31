@@ -2,6 +2,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { accountRunProgressRoot } from '../../../src/run-progress-store.ts';
 import { readRuns } from '../../../src/run-record.ts';
+import { runsByRepository } from '../../../src/run-repository.ts';
+import { flakesOf, RunFlakeSchema } from '../../../src/run-same-files.ts';
 import {
   RunTimeSchema,
   type RunTimesRead,
@@ -19,10 +21,12 @@ export async function nodeRunProgressRoot(profileFile?: string): Promise<string>
     : path.join(queue.stateRoot, 'run-progress');
 }
 
-/** The finished runs of one label of one project, and how long such a run usually takes. */
+/** The finished runs of one label in one repository of a project, and how long such a run usually takes. */
 export const NodeRunHistorySchema = z.strictObject({
   label: z.string().min(1),
   project: z.string().min(1).nullable(),
+  /** The repository they were in; `null` where no passport names one, or for runs kept without it. */
+  repository: z.string().min(1).nullable(),
   /** Newest first. */
   runs: z.array(RunTimeSchema),
   /** Every kept run of the label, of which `runs` may be the asked part. */
@@ -33,10 +37,20 @@ export const NodeRunHistorySchema = z.strictObject({
   olderMayBeDropped: z.boolean(),
   /** The median of the last twenty passed runs; `null` with fewer than three. */
   usual: UsualRunTimeSchema.nullable(),
+  /** The runs of the asked period that ended otherwise than the last one on the same files, newest first. */
+  flakes: z.array(RunFlakeSchema),
   /** Kept lines this version cannot read. */
   unreadable: z.int().min(0),
 });
 export type NodeRunHistory = z.infer<typeof NodeRunHistorySchema>;
+
+/** The runs of a label, apart for each repository; lines nobody can read are told once. */
+const eachRepository = (read: RunTimesRead): RunTimesRead[] =>
+  runsByRepository(read.runs).map((runs, index) => ({
+    ...read,
+    runs,
+    unreadable: index === 0 ? read.unreadable : 0,
+  }));
 
 function historyOf(
   read: RunTimesRead,
@@ -52,22 +66,28 @@ function historyOf(
       Date.parse(finishedAt) >= since && Date.parse(startedAt) < until,
   );
   if (runs.length === 0) return null;
+  const period = new Set(runs.map(({ id }) => id));
   const { label, project } = newest;
   return {
     label,
     project,
+    repository: read.runs.findLast((run) => run.repository !== null)?.repository ?? null,
     runs: runs.reverse().slice(0, asked.limit),
     totalRuns: read.runs.length,
     oldestStartedAt:
       read.runs.map(({ startedAt }) => startedAt).sort()[0] ?? newest.startedAt,
     olderMayBeDropped: read.full,
     usual: usualRunTime(read.runs),
+    /* The run before a flake may be older than the period. */
+    flakes: flakesOf(read.runs)
+      .filter(({ id }) => period.has(id))
+      .reverse(),
     unreadable: read.unreadable,
   };
 }
 
 /**
- * The finished runs this node remembers, one entry for each label and project, the last run first.
+ * The finished runs this node remembers, one entry for each label, project and repository, the last run first.
  *
  * Runs of `devkit run`, gates and checks are kept for 90 days, at most two thousand for a label, with the time
  * and outcome of every step they declared, who started them, how long they waited and what they spent. A
@@ -98,6 +118,7 @@ export async function readNodeRunHistory(
     ...(since === undefined ? {} : { since }),
   });
   return read
+    .flatMap(eachRepository)
     .flatMap((entry) => historyOf(entry, input) ?? [])
     .filter(
       (entry) =>

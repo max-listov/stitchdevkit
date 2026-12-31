@@ -13,11 +13,12 @@ import type { IndexState } from './release-state-schema.ts';
 export async function rebindRetainedObservationSources(
   stateRoot: string,
   state: IndexState,
-  acceptedProjections: ReadonlyMap<string, ObservationSourceRecord>,
+  /** `null` when every retained source has its evidence already. */
+  acceptedProjections: ReadonlyMap<string, ObservationSourceRecord> | null,
   lineages: ReturnType<typeof observationLineages>,
 ): Promise<boolean> {
   let mutated = false;
-  for (const record of state.records) {
+  for (const [index, record] of state.records.entries()) {
     if (record.kind !== 'event') continue;
     const lineage = lineages.find(
       (entry) =>
@@ -39,7 +40,8 @@ export async function rebindRetainedObservationSources(
         digest(ObservationEventInputSchema.parse(owner.record)) ===
           digest(record.event.event)
       ) {
-        record.runtimeRoot = lineage.runtimeRoot;
+        /* A new object: the old one may be in the hands of a reader, and its text is known (`EncodedIndexRecords`). */
+        state.records[index] = { ...record, runtimeRoot: lineage.runtimeRoot };
         mutated = true;
       }
     }
@@ -55,6 +57,7 @@ export async function rebindRetainedObservationSources(
       mutated = true;
     }
   }
-  await captureRetainedNodeReleaseSources(stateRoot, state, acceptedProjections);
+  if (acceptedProjections !== null)
+    await captureRetainedNodeReleaseSources(stateRoot, state, acceptedProjections);
   return mutated;
 }

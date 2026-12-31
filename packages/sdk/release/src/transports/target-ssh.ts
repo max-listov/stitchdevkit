@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { CommandDescendants } from '../../../src/command.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { takeRunScratchRoot } from '../../../src/run-scratch-root.ts';
-import type { SshAgentPolicySchema } from '../contract/project-schema.ts';
+import type { SshAgentPolicySchema } from '../contract/ssh-agent-policy.ts';
 
 /**
  * The one place that knows how DevKit enters a host over ssh: the release target of a project
@@ -150,6 +150,18 @@ export async function targetSsh(input: {
       controlMaster === 'no'
         ? 'terminate-after-leader'
         : { leave: MASTER_OUTLIVES_THE_CALL },
+  };
+}
+
+/** `ssh <options> -G -- <host>`: what ssh would connect to and with what, printed without connecting. */
+export async function targetSshConfiguration(input: {
+  ssh: string;
+  target: SshTarget;
+}): Promise<TargetCommand> {
+  return {
+    command: input.ssh,
+    args: [...(await targetSshOptions(input.target)), '-G', '--', input.target.sshHost],
+    descendants: 'terminate-after-leader',
   };
 }
 

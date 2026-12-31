@@ -1,3 +1,4 @@
+import { createPathWatch } from '../../../src/path-watch.ts';
 import { isUnknownEnumValue } from '../contract/node-contract-shape.ts';
 import { actorName } from '../node/history-table.ts';
 import {
@@ -6,7 +7,8 @@ import {
   type NodeReleaseOutcome,
   type NodeReleaseSummary,
 } from '../release-history/contract.ts';
-import { readNodeReleases } from '../release-history/read.ts';
+import { readNodeReleases, releaseHistoryRoot } from '../release-history/read.ts';
+import { releaseHistoryFile } from '../release-history/store.ts';
 
 export interface AppsReleaseStageTiming {
   readonly stage: string;
@@ -29,7 +31,18 @@ export interface AppsReleaseEntry {
   readonly durationMs: number | null;
   readonly stages: readonly AppsReleaseStageTiming[];
   readonly actorLabel: string | null;
+  /** What the machine that launched it says; the record of `nodeId` itself is shown instead when it is there. */
+  readonly copy?: true;
 }
+
+/** Says that the history of this machine changed, until what it answers is called. */
+export type WatchLocalReleases = (changed: () => void) => Promise<() => void>;
+
+export const watchLocalReleases: WatchLocalReleases = async (changed) => {
+  const watch = createPathWatch(changed);
+  await watch.update([{ path: releaseHistoryFile(releaseHistoryRoot()) }]);
+  return watch.close;
+};
 
 export interface AppsReleaseTrend {
   readonly sampleCount: number;
@@ -52,6 +65,7 @@ const MAX_SPARKLINE_SAMPLES = 16;
 const STATUS_OF: Readonly<Record<NodeReleaseOutcome, AppsReleaseEntry['status']>> = {
   'not-launched': 'running',
   running: 'running',
+  unknown: 'other',
   verified: 'verified',
   failed: 'failed',
   rejected: 'failed',
@@ -67,15 +81,17 @@ export function releaseEntryOf(
   nodeId: string,
 ): AppsReleaseEntry {
   const { identity, actor } = release;
+  const madeOn = release.copy ? (release.node ?? nodeId) : nodeId;
   const [place, environment] =
     'registry' in identity
       ? [identity.packageName, identity.registry]
       : [identity.deploymentId, identity.environment];
   return {
-    id: `${nodeId}:${release.id}:${place}`,
+    id: `${madeOn}:${release.id}:${place}`,
     projectId: identity.projectId,
     environment,
-    nodeId,
+    nodeId: madeOn,
+    ...(release.copy ? { copy: true as const } : {}),
     version: release.version,
     previousVersion: null,
     sha: release.sha,
@@ -121,7 +137,8 @@ export function linkPreviousVersions(
   entries: readonly AppsReleaseEntry[],
 ): AppsReleaseEntry[] {
   const deduped = new Map<string, AppsReleaseEntry>();
-  for (const entry of entries) deduped.set(entry.id, entry);
+  for (const entry of entries)
+    if (!entry.copy || !deduped.has(entry.id)) deduped.set(entry.id, entry);
   const chronological = [...deduped.values()].sort(
     (left, right) =>
       compareIsoTimestamp(left.startedAt, right.startedAt) ||
@@ -259,7 +276,9 @@ export async function readLocalReleaseEntries(
   localNodeId: string,
 ): Promise<readonly AppsReleaseEntry[]> {
   // tolerates: a history this account may not read; the console shows the applications without it.
-  const page = await readNodeReleases({ limit: MAX_RELEASE_PAGE }).catch(() => null);
+  const page = await readNodeReleases({ copies: true, limit: MAX_RELEASE_PAGE }).catch(
+    () => null,
+  );
   return linkPreviousVersions(
     (page?.releases ?? []).map((release) => releaseEntryOf(release, localNodeId)),
   );

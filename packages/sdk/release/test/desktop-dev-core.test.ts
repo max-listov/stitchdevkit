@@ -16,6 +16,7 @@ import { gunzipSync } from 'node:zlib';
 import { isProcessRunning } from 'stitchkit/process';
 import { absentPath, temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
+import { FileChangedWhileHashingError } from '../../src/file-sha256.ts';
 import { errnoCodeOf } from '../../src/os-errno.ts';
 import {
   type DesktopDevStackInput,
@@ -459,13 +460,40 @@ describe('lockfile watcher and single-instance socket', () => {
     // Real watcher fires once after settleMs when bytes actually change.
     const notified: string[] = [];
     const watcher = await watchLockfiles([lock], (file) => notified.push(file), {
-      intervalMs: 25,
       settleMs: 60,
     });
     try {
       await writeFile(lock, 'v2-changed\n');
       await until(() => notified.length === 1);
       expect(notified).toEqual([lock]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  test('a lockfile written while it is read is asked again and not forgotten', async () => {
+    const root = await tempRoot('desktop-dev-lockfile-written-');
+    const lock = path.join(root, 'bun.lock');
+    await writeFile(lock, 'v1\n');
+    const notified: string[] = [];
+    const errors: unknown[] = [];
+    let refused = 0;
+    const watcher = await watchLockfiles([lock], (file) => notified.push(file), {
+      settleMs: 60,
+      onError: (error) => errors.push(error),
+      /* Every read the events of the write woke meets the writer; no event comes after them. */
+      compare: async (before) => {
+        const compared = await checkLockfileChanged(before);
+        if (!compared.changed || refused >= 3) return compared;
+        refused += 1;
+        throw new FileChangedWhileHashingError(lock);
+      },
+    });
+    try {
+      await writeFile(lock, 'v2-changed\n');
+      await until(() => notified.length === 1);
+      expect(refused).toBe(3);
+      expect(errors).toEqual([]);
     } finally {
       watcher.stop();
     }

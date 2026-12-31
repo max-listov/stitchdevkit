@@ -1,16 +1,15 @@
 import path from 'node:path';
 import { frontmatterHeader } from '../../src/frontmatter.ts';
 import { readDirentsOrEmpty } from '../../src/fs-presence.ts';
+import { type ResearchStatus, ResearchStatusSchema } from './document-status-schema.ts';
 import {
   RESEARCH_REQUIRED_BY_KIND,
-  RESEARCH_REQUIRED_WHEN_CONCLUDED,
+  RESEARCH_REQUIRED_WHEN_COMPLETED,
   type ResearchContractReport,
   type ResearchFinding,
   type ResearchInspection,
   type ResearchKind,
   ResearchKindSchema,
-  type ResearchStatus,
-  ResearchStatusSchema,
 } from './research-contract-schema.ts';
 
 /**
@@ -135,14 +134,14 @@ export function inspectResearchDocument(input: {
             : 'the date after which this reading is no longer about the present',
     });
   }
-  if (status === 'concluded')
-    for (const field of RESEARCH_REQUIRED_WHEN_CONCLUDED) {
+  if (status === 'completed')
+    for (const field of RESEARCH_REQUIRED_WHEN_COMPLETED) {
       if (has(fields, field)) continue;
       findings.push({
         file: input.file,
         line: line(field),
         field,
-        reason: 'a concluded document owes a verdict',
+        reason: 'a completed document owes a verdict',
         hint: 'one sentence saying what it came to; without it the conclusion is only in the body',
       });
     }

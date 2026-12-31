@@ -1,3 +1,4 @@
+import { AppError } from 'stitchkit/server';
 import type { AppsControlAnswer, AppsControlCall } from '../../apps-control/contract.ts';
 import type { RuntimeDefinition } from '../../contract/runtime-owner.ts';
 import { DevStandPinOutcomeSchema } from '../../node/dev-stands/contract.ts';
@@ -184,6 +185,17 @@ export function createRuntimeOwner(input: RuntimeOwnerInput) {
               reason: 'this node serves no target log follow',
             }),
           ),
+    followTargetLogs: (
+      request: Parameters<NonNullable<RuntimeOwnerInput['followTargetLogs']>>[0],
+      signal: AbortSignal,
+    ) => {
+      if (!input.followTargetLogs)
+        throw new AppError('LOG_FOLLOW_UNAVAILABLE', {
+          message: 'this node serves no log subscriptions',
+          status: 503,
+        });
+      return input.followTargetLogs(request, signal);
+    },
     ...runtimeOwnerJobs(input),
     pinDevStand: (request: {
       standId: string;

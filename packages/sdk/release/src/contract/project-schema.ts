@@ -4,10 +4,10 @@ import {
   ReleaseAvailabilityPolicySchema,
   TargetBindingStrategySchema,
 } from '../../../src/release-availability.ts';
-import { BuildBoundSchema } from '../build/build-bounds.ts';
+import { BuildBoundSchema } from '../build/build-bounds-contract.ts';
 import { BuildDataDeclarationSchema } from '../build/build-data.ts';
 import { BuildModeSchema, BuildSiteSchema } from '../build/build-mode.ts';
-import { EpochsDeclarationSchema } from '../epochs/baseline-contract.ts';
+import { EpochsDeclarationSchema } from '../epochs/declaration-contract.ts';
 import { ProjectSurfaceRequirementSchema } from '../node/update/surface.ts';
 import { ProductReleaseDeclarationSchema } from '../product/product-release-contract.ts';
 import { CapacityRetentionPolicySchema } from '../release/capacity-retention-contract.ts';
@@ -60,9 +60,7 @@ import {
 } from './project-capability-guards.ts';
 import { ReleaseProcessSchema } from './release-process.ts';
 import { ProductionRuntimeManifestDeclarationSchema } from './runtime-manifest.ts';
-
-/** Whether an ssh agent may authenticate DevKit to the release host (`transports/target-ssh.ts`). */
-export const SshAgentPolicySchema = z.enum(['none', 'allowed']);
+import { SshAgentPolicySchema } from './ssh-agent-policy.ts';
 
 export const ReleaseProjectBaseSchema = z.strictObject({
   id: ProjectIdSchema,

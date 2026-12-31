@@ -14,6 +14,7 @@ import {
   type RunProgressVisibility,
 } from './run-progress-contract.ts';
 import { runProgressModes } from './run-progress-files.ts';
+import { repositoryAt, runsOfRepository } from './run-repository.ts';
 import { RunUsageSchema } from './run-usage.ts';
 import { UtcInstantSchema } from './wire-primitives.ts';
 import { WorktreeRevisionSchema } from './worktree-revision.ts';
@@ -129,6 +130,8 @@ export const RunTimeSchema = z.object({
   project: z.string().min(1).max(200).nullable(),
   /** Working directory (checkout root) the run was started in, or `null` when unrecorded. */
   cwd: z.string().min(1).max(4096).nullable().default(null),
+  /** The repository it was in, as the passport there calls it; `null` where none does, or when unrecorded. */
+  repository: z.string().min(1).max(200).nullable().default(null),
   kind: RunProgressKindSchema.nullable(),
   /** `aborted`: stopped from outside before it ended, by its operator, a signal or a kill. */
   status: z.enum(['passed', 'failed', 'aborted']),
@@ -163,10 +166,27 @@ export const RunTimeSchema = z.object({
   command: z.string().min(1).max(200).nullable().default(null),
   /** It ran in the place kept for short runs, beside the ordinary ones. */
   shortPlace: z.boolean().default(false),
+  /** It ran in the place of the resource it needed, and held no ordinary one; omitted when it did not. */
+  resourcePlace: z.literal(true).optional(),
   /** The word it started out of turn by; `null` for a run that took its place in turn. */
   outOfTurn: OutOfTurnGrantSchema.nullable().default(null),
   /** `null`: nobody looked, because the node names no shared resource or the system cannot be asked. */
   undeclaredResources: z.array(UndeclaredResourceSchema).nullable().default(null),
+  /**
+   * How much of the room a Mac has for compressed memory was taken, from 0 to 1; at 1 macOS stops. Omitted for a run
+   * without a place in a queue, on a machine without this figure and in the record of an earlier DevKit. `null`: it
+   * could not be measured.
+   */
+  compressedMemory: z
+    .object({
+      /** As it was given its place. */
+      atStart: z.number().min(0).nullable(),
+      /** The most while it worked. */
+      most: z.number().min(0).nullable(),
+      /** When the run was stopped to keep the machine up; omitted for one that was not. */
+      stoppedAt: z.number().min(0).optional(),
+    })
+    .optional(),
 });
 export type RunTime = z.infer<typeof RunTimeSchema>;
 
@@ -289,7 +309,10 @@ export async function keepRunTime(
   run: RunTime,
   visibility: RunProgressVisibility,
 ): Promise<RunTimesRead> {
-  const record = RunTimeSchema.parse(run);
+  const record = RunTimeSchema.parse({
+    ...run,
+    repository: run.repository ?? (run.cwd === null ? null : await repositoryAt(run.cwd)),
+  });
   const nowMs = Date.parse(record.finishedAt);
   const modes = runProgressModes(visibility);
   const mode = visibility === 'group' ? 0o660 : modes.file;
@@ -390,7 +413,7 @@ export function describeRunTime(runs: readonly RunTime[], id: string): string | 
   const run = runs[at];
   if (run === undefined) return null;
   const took = `run time: ${formatRunSeconds(run.durationMs)}${run.status === 'passed' ? '' : `, ${run.status}`}`;
-  const usual = usualRunTime(runs.slice(0, at));
+  const usual = usualRunTime(runsOfRepository(runs.slice(0, at), run.repository));
   if (usual === null) return took;
   const line = `${took}, usually ${formatRunSeconds(usual.durationMs)} (median of ${usual.runs} runs)`;
   if (!isSlower(run.durationMs, usual.durationMs)) return line;

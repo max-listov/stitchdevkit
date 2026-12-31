@@ -7,9 +7,9 @@ import { parseJsonOrNull } from '../../../src/json-text.ts';
 import {
   ActiveRuntimeManifestEntrySchema,
   type ActiveRuntimeManifestSet,
-  ProductionRuntimeManifestSchema,
   ReadableActiveRuntimeManifestSetSchema,
-} from '../contract/runtime-manifest.ts';
+} from '../contract/active-runtime-manifest.ts';
+import { ProductionRuntimeManifestSchema } from '../contract/runtime-manifest.ts';
 import {
   type DeploymentReservationRegistry,
   DeploymentReservationRegistrySchema,

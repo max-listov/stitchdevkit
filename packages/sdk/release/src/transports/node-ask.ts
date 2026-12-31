@@ -26,6 +26,10 @@ import {
   STAGE_QUERY_TIMEOUT_MS,
 } from '../engine/command.ts';
 import { parseAppsUnknownOption } from '../foreign-text/apps.ts';
+import {
+  DeploymentReleaseReadSchema,
+  type MainRelease,
+} from '../release-history/copy.ts';
 import { childFailureText } from './child-failure-text.ts';
 import { buildRemoteShellCommand } from './remote-shell.ts';
 import { type SshAgentPolicy, type TargetCommand, targetSsh } from './target-ssh.ts';
@@ -50,6 +54,7 @@ export function deploymentNodeCommand(input: {
     | 'evidence'
     | 'attempts'
     | 'superseded'
+    | 'release'
     | 'launcher'
     | 'directories';
   identity: ReleaseObservationIdentity;
@@ -272,6 +277,33 @@ export async function askNodeDeploymentEvidence(input: {
       `node-answer-mismatch: asked for ${input.evidence} of ${asked.projectId}/${asked.deploymentId}/${asked.environment}, answered ${answer.evidence} of ${answer.identity.projectId}/${answer.identity.deploymentId}/${answer.identity.environment}`,
     );
   return answer.document;
+}
+
+/** Ask a deployment's node for its own record of one release: the main one, of which the asker keeps a copy. */
+export async function askNodeDeploymentRelease(input: {
+  identity: ReleaseObservationIdentity;
+  invocationId: string;
+  node: NodeAsk;
+  cwd: string;
+  timeoutMs?: number;
+}): Promise<MainRelease> {
+  const { nodeId, release } = await askDeploymentNode({
+    argv: deploymentNodeCommand({
+      subject: 'release',
+      identity: input.identity,
+      options: ['--invocationId', input.invocationId],
+    }),
+    node: input.node,
+    cwd: input.cwd,
+    schema: DeploymentReleaseReadSchema,
+    maxBytes: STAGE_OUTPUT_MAX_BYTES,
+    ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+  });
+  if (release !== null && release.id !== input.invocationId)
+    throw new Error(
+      `node-answer-mismatch: asked for the release ${input.invocationId}, answered ${release.id}`,
+    );
+  return { nodeId, release };
 }
 
 /**

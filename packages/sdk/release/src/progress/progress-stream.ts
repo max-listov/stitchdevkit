@@ -51,6 +51,7 @@ export class ReleaseProgress {
   private readonly startedAt: number;
   private heartbeat: ReturnType<typeof setTimeout> | null = null;
   private finished = false;
+  private readonly watchers = new Set<(event: ReleaseProgressEvent) => void>();
   /** The first gate that failed, which is where the release stopped. */
   failedGate: Extract<ReleaseProgressEvent, { kind: 'gate.finished' }> | null = null;
   /** How this run named its product release, when it has one. */
@@ -109,9 +110,16 @@ export class ReleaseProgress {
     appendFileSync(this.file, `${JSON.stringify(event)}\n`, { mode: 0o640 });
     this.lastEventAt = at;
     this.observe(event);
+    for (const watcher of this.watchers) watcher(event);
     if (this.finished) this.stopHeartbeat();
     else this.scheduleHeartbeat();
     return event;
+  }
+
+  /** Hear every event from now on, after it was written; answers with how to stop. A watcher must not throw. */
+  watch(watcher: (event: ReleaseProgressEvent) => void): () => void {
+    this.watchers.add(watcher);
+    return () => this.watchers.delete(watcher);
   }
 
   /** What the stream remembers of an event, whether it was just written or read back. */

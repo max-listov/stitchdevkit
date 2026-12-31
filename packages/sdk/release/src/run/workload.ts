@@ -13,6 +13,7 @@ import { measureLiveDirectoryBytes } from '../../../src/directory-bytes.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
 import { isMissing } from '../../../src/fs-presence.ts';
 import type { ManagedInstall } from '../build/managed-install-contract.ts';
+import { machineOverload } from '../node/machine-overload.ts';
 import {
   admissionWaitsOut,
   describeAdmissionLockBusy,
@@ -277,6 +278,7 @@ export async function runNodeWorkload(
       stateRoot,
       concurrentRuns: policy.concurrentRuns,
       deliveryLimitMs: deliveryLimitMs(node.policyDirectory),
+      ...machineOverload({ policyDirectory: node.policyDirectory, stateRoot }),
       label: input.label,
       cwd: input.cwd,
       ...(waitId === undefined ? {} : { waitId }),

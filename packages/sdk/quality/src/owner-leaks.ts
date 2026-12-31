@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { CodedError } from '../../src/coded-error.ts';
-import { lstatOrNull, statOrNull } from '../../src/fs-presence.ts';
+import { lstatOrNull } from '../../src/fs-presence.ts';
 import { gitQuery } from './git-query.ts';
 import {
   compilePrivateAllowPathMatcher,
@@ -15,8 +15,8 @@ import {
 } from './owner-leaks-patterns.ts';
 import {
   decodeNullSeparated,
-  readTextIfNotBinary,
-  shouldSkipRelativePath,
+  readFileText,
+  unreadByName,
   walkPlainTree,
 } from './repository-text.ts';
 
@@ -42,77 +42,123 @@ const OwnerLeaksReportSchema = z.strictObject({
   ownerHomePathEnabled: z.boolean(),
   privatePatternCount: z.number().int().nonnegative(),
   findings: z.array(OwnerLeakFindingSchema),
+  /** The files nobody read, with the reason. A binary file is among them only when it was named. */
+  unread: z.array(z.strictObject({ file: z.string().min(1), why: z.string().min(1) })),
 });
 export type OwnerLeaksReport = z.infer<typeof OwnerLeaksReportSchema>;
+
+interface Candidates {
+  readonly files: string[];
+  /** The files named one by one: a binary one among them is said too. */
+  readonly named: ReadonlySet<string>;
+  readonly unread: { file: string; why: string }[];
+}
+
+/** What Git calls a file of the tree, with the new ones; `null` where no Git answers. */
+async function listedByGit(root: string): Promise<string[] | null> {
+  const listed = await gitQuery(
+    root,
+    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
+    GIT_LS_MAX_OUTPUT_BYTES,
+  );
+  if (listed === null) return null;
+  const files: string[] = [];
+  for (const file of new Set(decodeNullSeparated(listed))) {
+    if (file.split('/').includes('node_modules')) continue;
+    if ((await lstatOrNull(path.join(root, file)))?.isFile()) files.push(file);
+  }
+  return files;
+}
+
+/** The files of one directory: those of Git, and by a walk where it has none there. */
+async function filesUnder(
+  root: string,
+  directory: string,
+  listed: readonly string[] | null,
+): Promise<string[]> {
+  const own = (listed ?? []).filter(
+    (file) => directory === '' || file.startsWith(`${directory}/`),
+  );
+  if (own.length > 0) return own;
+  const walked: string[] = [];
+  await walkPlainTree(root, directory, walked);
+  return walked;
+}
+
+/** The files a caller named. What is named and not read is said with the reason, and never left out. */
+async function namedFiles(root: string, paths: readonly string[]): Promise<Candidates> {
+  const files: string[] = [];
+  const named = new Set<string>();
+  const unread: Candidates['unread'] = [];
+  let listed: string[] | null | undefined;
+  for (const raw of paths) {
+    const resolved = path.resolve(root, raw);
+    const info = await lstatOrNull(resolved);
+    if (info === null) {
+      throw new CodedError(
+        'owner-leaks-path-missing',
+        `owner-leaks-path-missing: path does not exist: ${raw}`,
+      );
+    }
+    const relative = path.relative(root, resolved).replaceAll('\\', '/');
+    if (info.isDirectory()) {
+      if (listed === undefined) listed = await listedByGit(root);
+      const found = await filesUnder(root, relative, listed);
+      files.push(...found);
+      if (found.length === 0)
+        unread.push({ file: relative || '.', why: 'no file of the source in it' });
+    } else if (info.isSymbolicLink()) {
+      unread.push({ file: relative, why: 'a link: name the file it leads to' });
+    } else {
+      files.push(relative);
+      named.add(relative);
+    }
+  }
+  return { files, named, unread };
+}
+
+async function scannedFiles(
+  root: string,
+  scanRoots: readonly string[],
+): Promise<Candidates> {
+  const roots = scanRoots.map((entry) => entry.replaceAll('\\', '/').replace(/\/+$/, ''));
+  const listed = await listedByGit(root);
+  if (listed !== null) {
+    const files = listed.filter(
+      (file) =>
+        roots.length === 0 ||
+        roots.some(
+          (prefix) => prefix === '.' || file === prefix || file.startsWith(`${prefix}/`),
+        ),
+    );
+    return { files, named: new Set(), unread: [] };
+  }
+  const files: string[] = [];
+  for (const scanRoot of roots.length === 0 ? ['.'] : roots) {
+    const info = await lstatOrNull(path.join(root, scanRoot));
+    if (info?.isDirectory())
+      await walkPlainTree(root, scanRoot === '.' ? '' : scanRoot, files);
+    else if (info?.isFile()) files.push(scanRoot);
+  }
+  return { files, named: new Set(), unread: [] };
+}
 
 async function collectCandidateFiles(input: {
   root: string;
   scanRoots?: readonly string[];
   paths?: readonly string[];
-}): Promise<string[]> {
-  if (input.paths !== undefined) {
-    const out: string[] = [];
-    for (const raw of input.paths) {
-      const resolved = path.resolve(input.root, raw);
-      const info = await statOrNull(resolved);
-      if (info === null) {
-        throw new CodedError(
-          'owner-leaks-path-missing',
-          `owner-leaks-path-missing: path does not exist: ${raw}`,
-        );
-      }
-      const rel = path.relative(input.root, resolved).replaceAll('\\', '/');
-      if (info.isDirectory()) {
-        await walkPlainTree(input.root, rel === '.' ? '' : rel, out);
-      } else if (info.isFile() && !shouldSkipRelativePath(rel)) {
-        out.push(rel);
-      }
-    }
-    return [...new Set(out)].sort();
+}): Promise<Candidates> {
+  const { files, named, unread } =
+    input.paths === undefined
+      ? await scannedFiles(input.root, input.scanRoots ?? [])
+      : await namedFiles(input.root, input.paths);
+  const read: string[] = [];
+  for (const file of [...new Set(files)].sort()) {
+    const why = unreadByName(file);
+    if (why === null) read.push(file);
+    else unread.push({ file, why });
   }
-
-  const normalizedRoots = (input.scanRoots ?? []).map((entry) =>
-    entry.replaceAll('\\', '/').replace(/\/+$/, ''),
-  );
-  const matchesScanRoots = (rel: string): boolean => {
-    if (normalizedRoots.length === 0) return true;
-    return normalizedRoots.some(
-      (prefix) => prefix === '.' || rel === prefix || rel.startsWith(`${prefix}/`),
-    );
-  };
-
-  const gitFiles = await gitQuery(
-    input.root,
-    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-    GIT_LS_MAX_OUTPUT_BYTES,
-  );
-  if (gitFiles !== null) {
-    const files: string[] = [];
-    for (const rel of decodeNullSeparated(gitFiles)) {
-      if (shouldSkipRelativePath(rel) || !matchesScanRoots(rel)) continue;
-      const info = await lstatOrNull(path.join(input.root, rel));
-      if (info === null || info.isSymbolicLink() || !info.isFile()) continue;
-      files.push(rel);
-    }
-    return files.sort();
-  }
-
-  const files: string[] = [];
-  if (normalizedRoots.length === 0) {
-    await walkPlainTree(input.root, '', files);
-  } else {
-    for (const scanRoot of normalizedRoots) {
-      const target = path.join(input.root, scanRoot);
-      const info = await lstatOrNull(target);
-      if (info === null || info.isSymbolicLink()) continue;
-      if (info.isDirectory()) {
-        await walkPlainTree(input.root, scanRoot === '.' ? '' : scanRoot, files);
-      } else if (info.isFile() && !shouldSkipRelativePath(scanRoot)) {
-        files.push(scanRoot);
-      }
-    }
-  }
-  return [...new Set(files)].sort();
+  return { files: read, named, unread };
 }
 
 /**
@@ -148,7 +194,7 @@ export async function inspectOwnerLeaks(input: {
   const isAllowedPrivatePath = compilePrivateAllowPathMatcher(parsedPrivate?.allowPaths);
   const allowedRepositoryIds = input.allowedRepositoryIds ?? [];
 
-  const files = await collectCandidateFiles({
+  const { files, named, unread } = await collectCandidateFiles({
     root: realRoot,
     ...(input.scanRoots === undefined ? {} : { scanRoots: input.scanRoots }),
     ...(input.paths === undefined ? {} : { paths: input.paths }),
@@ -157,8 +203,13 @@ export async function inspectOwnerLeaks(input: {
   const findings: OwnerLeakFinding[] = [];
   let checkedFiles = 0;
   for (const rel of files) {
-    const text = await readTextIfNotBinary(path.join(realRoot, rel));
-    if (text === null) continue;
+    const content = await readFileText(path.join(realRoot, rel));
+    if ('unread' in content) {
+      if (content.unread !== 'binary' || named.has(rel))
+        unread.push({ file: rel, why: content.unread });
+      continue;
+    }
+    const { text } = content;
     checkedFiles += 1;
     const lines = text.split(/\r?\n/);
     const skipPrivateForFile = matchPrivate !== null && isAllowedPrivatePath(rel);
@@ -230,5 +281,6 @@ export async function inspectOwnerLeaks(input: {
     ownerHomePathEnabled: checkOwnerHomePath,
     privatePatternCount,
     findings,
+    unread: unread.sort((left, right) => left.file.localeCompare(right.file)),
   });
 }

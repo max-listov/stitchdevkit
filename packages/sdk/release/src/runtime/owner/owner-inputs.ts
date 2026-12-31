@@ -5,6 +5,7 @@ import {
   RuntimeIdSchema,
   RuntimeProposalSchema,
 } from '../../contract/runtime-owner.ts';
+import { LOG_FOLLOW_MAX_PAGE_BYTES } from '../../log-follow/policy.ts';
 import {
   DevStandPinInputSchema,
   DevStandUnpinInputSchema,
@@ -171,6 +172,12 @@ export const TargetLogsInputSchema = RequestSchema.extend({
         'a target is addressed either by definitionId and actionId or by observationId, and exactly one of the two',
     },
   );
+
+/** The page a followed log is sent in; the first one is the newest page unless `from` says `start`. */
+export const TargetLogsFollowInputSchema = TargetLogsInputSchema.refine(
+  (value) => value.maxBytes <= LOG_FOLLOW_MAX_PAGE_BYTES,
+  { error: `a page of a followed log is at most ${LOG_FOLLOW_MAX_PAGE_BYTES} bytes` },
+);
 
 export const ObserveInputSchema = OperationInputSchema.extend({
   afterSequence: z.number().int().nonnegative().optional(),

@@ -31,10 +31,15 @@ const bars = {
   ],
 };
 const parts = {
-  kind: 'parts',
+  kind: 'bars',
   ...said,
   parts: ['passed', 'failed'],
   rows: [{ name: 'Monday', values: [7, 0] }],
+};
+const mixed = {
+  ...parts,
+  rows: [...parts.rows, { name: 'Tuesday', value: 5 }, { name: 'Sunday', value: null }],
+  absent: 'no record',
 };
 
 const read = (data: unknown) => readDocumentBlock('chart', JSON.stringify(data));
@@ -52,10 +57,10 @@ const at = (...x: string[]) => ({
 });
 
 describe('a chart in a document', () => {
-  test('is read in each of its four kinds, and the usual look is said for the reader', () => {
+  test('is read in each of its kinds, and the usual look is said for the reader', () => {
     for (const chart of [line, columns])
       expect(read(chart)).toMatchObject({ ok: true, lang: 'chart', data: chart });
-    for (const chart of [bars, parts])
+    for (const chart of [bars, parts, mixed])
       expect(read(chart)).toMatchObject({ ok: true, data: { ...chart, look: 'bars' } });
     expect(read({ ...bars, unit: '%', look: 'cells' })).toMatchObject({ ok: true });
     expect(read({ ...parts, look: 'cells' })).toMatchObject({ ok: true });
@@ -173,6 +178,58 @@ describe('a chart in a document', () => {
     expect(refused({ ...parts, parts: ['passed', 'passed'] })).toContain(
       `parts.1 — ${twice('passed')}`,
     );
+  });
+
+  test('a row has one number or its parts, and says so once', () => {
+    const [monday] = parts.rows;
+    const tuesday = { name: 'Tuesday', value: 5 };
+    for (const [chart, reason] of [
+      [
+        { rows: [{ ...monday, value: 7 }, tuesday] },
+        'rows.0 — has both value and values',
+      ],
+      [{ rows: [monday, { name: 'Tuesday' }] }, 'rows.1 — has no number'],
+      [{ parts: undefined }, 'parts — a row has values'],
+      [{ rows: bars.rows }, 'parts — no row has values'],
+      [{ rows: [{ ...monday, values: [7, 0, 1] }, tuesday] }, 'rows.0.values — 3 values'],
+      [{ rows: [monday, { name: 'Tuesday', value: null }] }, 'absent — a value is null'],
+      [{ rows: [monday, { name: 'Monday', value: 5 }] }, 'rows.1 — "Monday" is named'],
+      [
+        { rows: [monday, tuesday], look: 'cells' },
+        'look — cells need value in every row',
+      ],
+    ] as const)
+      expect(refused({ ...parts, ...chart })).toContain(reason);
+    expect(refused({ ...bars, rows: bars.rows.slice(0, 1) })).toContain(
+      'rows — one number is not compared',
+    );
+    const lost = [monday, { name: 'Sunday', value: null }];
+    expect(read({ ...parts, rows: lost, absent: 'no record' })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  test('the kind parts of an earlier version is shown, and is not written again', () => {
+    const earlier = { ...parts, kind: 'parts', look: 'cells' };
+    expect(read(earlier)).toEqual(read({ ...parts, look: 'cells' }));
+    expect(read(earlier)).toMatchObject({ ok: true, data: { kind: 'bars' } });
+    expect(refused({ ...earlier, rows: [{ name: 'Monday', values: [0, 0] }] })).toContain(
+      'rows.0.values — the whole is zero',
+    );
+    const document = `# Day\n\n\`\`\`chart\n${JSON.stringify(earlier)}\n\`\`\`\n`;
+    expect(checkDocumentBlocks(document)).toEqual([
+      {
+        line: 3,
+        lang: 'chart',
+        message: expect.stringContaining(
+          'kind — parts is written as bars now: "kind": "bars", with the same parts and rows',
+        ),
+      },
+    ]);
+    expect(refused({ ...bars, kind: 'pie' })).toContain(
+      'kind — is one of line, columns or bars',
+    );
+    expect(refused({ ...bars, kind: undefined })).toContain('kind — is one of');
   });
 
   test('cells of bars are a share of a hundred', () => {

@@ -1,9 +1,5 @@
 import { frontmatterHeader } from '../../src/frontmatter.ts';
-import {
-  handoffReferenceOf,
-  participantsOf,
-  replyTarget,
-} from './backlog-contract-journal.ts';
+import { participantsOf, replyTarget } from './backlog-contract-journal.ts';
 import { type CliCommand, refuse, resolvePath } from './cli-context.ts';
 
 /**
@@ -30,7 +26,7 @@ export const runReplyTo: CliCommand = async (context) => {
       2,
     );
   }
-  const target = replyTarget(participantsOf(header), handoffReferenceOf(header));
+  const target = replyTarget(participantsOf(header));
   if (target.status === 'refused') {
     context.err(`reply refused: ${target.reason}`);
     if (target.candidate !== undefined)
@@ -39,10 +35,6 @@ export const runReplyTo: CliCommand = async (context) => {
       );
     return 2;
   }
-  context.out(
-    target.status === 'native-handoff'
-      ? JSON.stringify(target)
-      : `${target.address}\t${target.role}`,
-  );
+  context.out(`${target.address}\t${target.role}`);
   return 0;
 };

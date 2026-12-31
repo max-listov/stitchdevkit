@@ -301,6 +301,13 @@ function openWorktreeSse(httpSocketPath: string, repo: string) {
   };
 }
 
+/**
+ * The order of the stop. How late the event loop was is a line of its own (`resident-stop-overrun.test.ts`):
+ * on a loaded machine it stands between these, and says nothing about them.
+ */
+const stopEvents = (lines: readonly { event?: unknown }[]) =>
+  lines.map((line) => line.event).filter((event) => event !== 'loop-stalled');
+
 describe('resident stop journal matches actual exit code', () => {
   test('peer EPIPE on local socket before SIGTERM does not taint clean exit', async () => {
     const root = await tempRoot('resident-epipe-');
@@ -325,11 +332,7 @@ describe('resident stop journal matches actual exit code', () => {
       const result = await resident.finish();
       expect(result.code).toBe(0);
       expect(result.stderr).toBe('');
-      expect(result.lines.map((line) => line.event)).toEqual([
-        'serving',
-        'stopping',
-        'stopped',
-      ]);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stopped']);
       expect(result.lines.at(-1)).toMatchObject({ event: 'stopped', exitCode: 0 });
     } finally {
       await stopProcessGroup(resident.child);
@@ -383,11 +386,7 @@ describe('resident stop journal matches actual exit code', () => {
       const result = await resident.finish();
       expect(result.code).toBe(0);
       expect(result.stderr).toBe('');
-      expect(result.lines.map((line) => line.event)).toEqual([
-        'serving',
-        'stopping',
-        'stopped',
-      ]);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stopped']);
       expect(result.lines.at(-1)).toMatchObject({ event: 'stopped', exitCode: 0 });
     } finally {
       await stopProcessGroup(resident.child);
@@ -417,11 +416,7 @@ describe('resident stop journal matches actual exit code', () => {
       expect(performance.now() - startedAt).toBeLessThan(2_000);
       expect(result.code).toBe(0);
       expect(result.stderr).toBe('');
-      expect(result.lines.map((line) => line.event)).toEqual([
-        'serving',
-        'stopping',
-        'stopped',
-      ]);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stopped']);
       expect(result.lines.at(-1)).toMatchObject({ event: 'stopped', exitCode: 0 });
     } finally {
       await stopProcessGroup(lingering.child);
@@ -444,11 +439,7 @@ describe('resident stop journal matches actual exit code', () => {
       expect(performance.now() - startedAt).toBeLessThan(2_000);
       expect(result.code).toBe(0);
       expect(result.stderr).toBe('');
-      expect(result.lines.map((line) => line.event)).toEqual([
-        'serving',
-        'stopping',
-        'stopped',
-      ]);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stopped']);
     } finally {
       await stopProcessGroup(active.child);
     }
@@ -473,11 +464,7 @@ describe('resident stop journal matches actual exit code', () => {
         const result = await resident.finish();
         expect(result.code).toBe(0);
         expect(result.stderr).toBe('');
-        expect(result.lines.map((line) => line.event)).toEqual([
-          'serving',
-          'stopping',
-          'stopped',
-        ]);
+        expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stopped']);
         expect(result.lines.at(-1)).toMatchObject({ event: 'stopped', exitCode: 0 });
       } finally {
         await stopProcessGroup(resident.child);
@@ -492,11 +479,7 @@ describe('resident stop journal matches actual exit code', () => {
       resident.child.kill('SIGTERM');
       const result = await resident.finish();
       expect(result.code).toBe(1);
-      expect(result.lines.map((line) => line.event)).toEqual([
-        'serving',
-        'stopping',
-        'stop-failed',
-      ]);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stopping', 'stop-failed']);
       expect(result.lines.at(-1)).toMatchObject({
         event: 'stop-failed',
         signal: 'SIGTERM',
@@ -520,7 +503,7 @@ describe('resident stop journal matches actual exit code', () => {
       });
       const result = await resident.finish();
       expect(result.code).toBe(1);
-      expect(result.lines.map((line) => line.event)).toEqual(['serving', 'stop-failed']);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stop-failed']);
       expect(result.lines.at(-1)).toMatchObject({
         event: 'stop-failed',
         signal: 'uncaughtException',
@@ -542,7 +525,7 @@ describe('resident stop journal matches actual exit code', () => {
       });
       const result = await resident.finish();
       expect(result.code).toBe(1);
-      expect(result.lines.map((line) => line.event)).toEqual(['serving', 'stop-failed']);
+      expect(stopEvents(result.lines)).toEqual(['serving', 'stop-failed']);
       expect(result.lines.at(-1)).toMatchObject({
         event: 'stop-failed',
         signal: 'unhandledRejection',

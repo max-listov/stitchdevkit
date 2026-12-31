@@ -2,8 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { lstatOrNull } from '../../src/fs-presence.ts';
 import { parseJsonOrNull } from '../../src/json-text.ts';
-import { gitQuery } from './git-query.ts';
-import { decodeNullSeparated, readTextIfNotBinary } from './repository-text.ts';
+import { readTextIfNotBinary } from './repository-text.ts';
 import { isProductSource, type SemanticFinding } from './semantic-policy.ts';
 import {
   COMPILE_ADVICE,
@@ -11,9 +10,7 @@ import {
   mayCompileIn,
 } from './semantic-program-compile.ts';
 import { compilesProgram, placeOfShell } from './shell-program-compile.ts';
-import { inSkippedDirectory } from './source-folders.ts';
 
-const GIT_LIST_MAX_BYTES = 32 * 1024 * 1024;
 const SHELL_FILE = /\.(?:sh|bash|zsh)$/;
 const REASON = new RegExp(`(?:^|\\s)#\\s*${COMPILES_IN_MARKER}\\s*:\\s*\\S`);
 const ManifestSchema = z.object({ scripts: z.record(z.string(), z.string()) });
@@ -73,19 +70,16 @@ function shellScriptCompiles(text: string, isShipped: boolean): Hit[] {
 
 /**
  * Programs compiled in place by the scripts of a repository, which the scan of its sources does not
- * read: `scripts` of every `package.json`, and shell files. A tree without Git is not listed.
+ * read: `scripts` of every `package.json`, and shell files, among the files given.
  */
-export async function findProgramBuildScripts(root: string): Promise<SemanticFinding[]> {
-  const listed = await gitQuery(
-    root,
-    ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-    GIT_LIST_MAX_BYTES,
-  );
-  if (listed === null) return [];
+export async function findProgramBuildScripts(
+  root: string,
+  files: readonly string[],
+): Promise<SemanticFinding[]> {
   const findings: SemanticFinding[] = [];
-  for (const file of [...new Set(decodeNullSeparated(listed))].sort()) {
+  for (const file of files) {
     const isManifest = path.posix.basename(file) === 'package.json';
-    if ((!isManifest && !SHELL_FILE.test(file)) || inSkippedDirectory(file)) continue;
+    if (!isManifest && !SHELL_FILE.test(file)) continue;
     const absolute = path.join(root, file);
     /* A link leads to a file that is listed itself, and a deleted one holds nothing. */
     if (!(await lstatOrNull(absolute))?.isFile()) continue;

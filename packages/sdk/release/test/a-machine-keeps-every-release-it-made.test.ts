@@ -413,6 +413,27 @@ test('a journal begun again is read from its start', async () => {
   expect((await readNodeReleases({}, root)).total).toBe(4);
 });
 
+test('the code of a refusal is said once, whether or not its message begins with it', async () => {
+  const { root, deployment, follow } = await machine();
+  const code = 'release-gate-unproven';
+  const messages = [`${code}: absent: no gate ran`, 'absent: no gate ran', code];
+  for (const [minute, message] of messages.entries())
+    await appendObservationEvent(
+      deployment.runtimeRoot,
+      event(crypto.randomUUID(), at(minute + 1), {
+        state: 'failed',
+        operatorOutcome: { failure: { code, message } },
+      }),
+    );
+  await follow();
+  const { releases } = await readNodeReleases({}, root);
+  expect(releases.map(({ reason }) => reason).sort()).toEqual([
+    code,
+    `${code}: absent: no gate ran`,
+    `${code}: absent: no gate ran`,
+  ]);
+});
+
 test('a handover is found by number, adds nothing the second time and never replaces what the machine recorded', async () => {
   const { root, deployment, follow } = await machine();
   const own = crypto.randomUUID();

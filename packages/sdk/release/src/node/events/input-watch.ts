@@ -1,16 +1,27 @@
-import { type FSWatcher, watch } from 'node:fs';
 import path from 'node:path';
+import { createPathWatch } from '../../../../src/path-watch.ts';
 import { appsControlJournal } from '../../apps-control/journal.ts';
-import { runQueueFile } from '../../run/admission-queue.ts';
-import { runAdmissionsFile } from '../../run/admission-registry.ts';
+import { runAdmissionsFile, runQueueFile } from '../../run/admission-registry.ts';
 import { runArrivalsFile } from '../../run/queue-arrivals.ts';
 import { RELEASE_MEMORY_PAUSES } from '../memory/stand-pause.ts';
 import { roots } from '../observation/observation-journal-layout.ts';
 
+const json = (name: string) => !name.startsWith('.') && name.endsWith('.json');
+
+/** What a pass found, whose changes the next one is woken by. */
+export interface FollowedInputs {
+  /** The directory of the queue; `null` on a node without one. */
+  readonly queue: string | null;
+  /** The roots that releases of this machine write their journals under. */
+  readonly journals: readonly string[];
+}
+
 /**
+ * Tells of each committed input of the event indexer, those that are not there yet included.
+ *
  * Reading a catalog and a release index takes file locks in the watched directories.
- * Only committed inputs wake the indexer. A lock, temporary file, missing name or
- * the reader's own watermarks must never cause another read.
+ * Only committed inputs wake the indexer. A lock, a missing name or the reader's own
+ * watermarks must never cause another read.
  */
 export function watchEventInputs(input: {
   stateRoot: string;
@@ -18,68 +29,38 @@ export function watchEventInputs(input: {
   publicationRoot: string;
   onChange: (file: string) => void;
 }) {
-  const sources: FSWatcher[] = [];
-  let queue: { root: string; watcher: FSWatcher; pauseWatcher?: FSWatcher } | undefined;
-
-  function subscribe(directory: string, accepts: (name: string) => boolean) {
-    try {
-      const watcher = watch(directory, { persistent: false }, (_event, file) => {
-        if (file && accepts(file)) input.onChange(file);
-      });
-      // tolerates: the periodic pass covers unavailable filesystem notifications.
-      watcher.on('error', () => undefined);
-      return watcher;
-    } catch {
-      // tolerates: a source might not have created its directory yet.
-      return undefined;
-    }
-  }
-
-  function add(directory: string, accepts: (name: string) => boolean) {
-    const watcher = subscribe(directory, accepts);
-    if (watcher) sources.push(watcher);
-  }
-
   const { stateRoot } = input;
-  const journal = (name: string) => name === 'current.jsonl' || name === 'previous.jsonl';
-  const json = (name: string) => !name.startsWith('.') && name.endsWith('.json');
-  add(
-    stateRoot,
-    (name) =>
-      name === 'catalog.json' || name === 'failure-events' || name === 'apps-control',
-  );
-  add(path.join(stateRoot, 'failure-events'), journal);
-  add(appsControlJournal(stateRoot).directory, journal);
-  add(input.gateDir, json);
-  add(roots(input.publicationRoot).entries, json);
-  add(
-    path.join(path.dirname(stateRoot), 'node-release-observation'),
-    (name) => name === 'index.json',
-  );
-
+  const watch = createPathWatch(input.onChange);
+  const journal = (directory: string) =>
+    ['current.jsonl', 'previous.jsonl'].map((name) => ({
+      path: path.join(directory, name),
+    }));
+  const fixed = [
+    { path: path.join(stateRoot, 'catalog.json') },
+    ...journal(path.join(stateRoot, 'failure-events')),
+    ...journal(appsControlJournal(stateRoot).directory),
+    { path: input.gateDir, directory: json },
+    { path: roots(input.publicationRoot).entries, directory: json },
+    { path: path.join(path.dirname(stateRoot), 'node-release-observation/index.json') },
+  ];
+  const ofQueue = (root: string) => {
+    const pauses = path.join(root, RELEASE_MEMORY_PAUSES);
+    return [
+      { path: runAdmissionsFile(root) },
+      { path: runQueueFile(root) },
+      { path: runArrivalsFile(root) },
+      { path: path.join(pauses, 'history.jsonl') },
+      { path: pauses, directory: json },
+    ];
+  };
   return {
-    followQueue(root: string) {
-      if (queue?.root === root) return;
-      queue?.watcher.close();
-      queue?.pauseWatcher?.close();
-      const names = new Set(
-        [runAdmissionsFile(root), runQueueFile(root), runArrivalsFile(root)].map((file) =>
-          path.basename(file),
-        ),
-      );
-      const watcher = subscribe(root, (name) => names.has(name));
-      const pauseWatcher = subscribe(
-        path.join(root, RELEASE_MEMORY_PAUSES),
-        (name) => json(name) || name === 'history.jsonl',
-      );
-      queue = watcher
-        ? { root, watcher, ...(pauseWatcher ? { pauseWatcher } : {}) }
-        : undefined;
-    },
-    close() {
-      queue?.watcher.close();
-      queue?.pauseWatcher?.close();
-      for (const watcher of sources) watcher.close();
-    },
+    follow: ({ queue, journals }: FollowedInputs): Promise<void> =>
+      watch.update([
+        ...fixed,
+        ...(queue === null ? [] : ofQueue(queue)),
+        ...journals.map((root) => ({ path: roots(root).entries, directory: json })),
+      ]),
+    failed: watch.failed,
+    close: watch.close,
   };
 }

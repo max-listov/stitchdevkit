@@ -14,6 +14,16 @@ const ENGINE_BUILD_TIMEOUT_MS = 120_000;
 /** How long a process waits for another one building the same engine: its build bound and a margin. */
 const ENGINE_HOLD_LIMIT_MS = ENGINE_BUILD_TIMEOUT_MS + 60_000;
 
+/**
+ * What the runners of the tests take from the release package. The engine exports these and not the
+ * whole public list: every module a name of the engine reaches is evaluated at each start of a runner.
+ */
+const ENGINE_NAMES = [
+  'defineReleaseDeployConfig',
+  'defineReleaseProject',
+  'runReleaseProjectCommand',
+];
+
 interface EngineRuntime {
   bun: string;
   platform: string;
@@ -96,7 +106,7 @@ async function buildEngine(sourceRoot: string, scratch: string): Promise<void> {
   );
   const packagingPath = Bun.resolveSync('stitchkit/files/packaging', packageRoot);
   const entrySource = [
-    `export * from ${JSON.stringify(releaseEntry)};`,
+    `export { ${ENGINE_NAMES.join(', ')} } from ${JSON.stringify(releaseEntry)};`,
     `export { createBunRuntimeAdapter, createStaticSupervisor } from ${JSON.stringify(adaptersEntry)};`,
     `export { canonicalDigest } from ${JSON.stringify(coreEntry)};`,
     '',
@@ -212,7 +222,7 @@ export function bundledEngine(): Promise<string> {
       `devkit-loopback-engine-${process.getuid?.() ?? 'shared'}`,
     );
     const locationKey = createHash('sha256')
-      .update(['v6', sourceRoot].join('\0'))
+      .update(['v7', sourceRoot].join('\0'))
       .digest('hex')
       .slice(0, 8);
     const graphRoot = path.join(

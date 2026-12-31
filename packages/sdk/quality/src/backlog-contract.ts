@@ -295,7 +295,13 @@ export async function inspectBacklogContract(
     repairs: scan.repairs,
     repairOriginals: scan.repairOriginals,
     tasks,
-    appliedRequirements: (parsed.requiredFields ?? []).map((requirement) => ({
+    appliedRequirements: [
+      ...(parsed.requiredFields ?? []),
+      ...(parsed.requiredSections ?? []).map(({ section, ...requirement }) => ({
+        ...requirement,
+        field: `section ${section}`,
+      })),
+    ].map((requirement) => ({
       field: requirement.field,
       since: requirement.since,
       basis: requirement.basis ?? 'created',

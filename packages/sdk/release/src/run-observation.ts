@@ -3,6 +3,12 @@ import { readNamedRunSnapshot } from './run/named-run-observation.ts';
 
 export { type Actor, ActorSchema } from '../../src/actor.ts';
 export {
+  type RunChange,
+  RunChangeSchema,
+  type RunChangesPage,
+  RunChangesPageSchema,
+} from '../../src/run-change-contract.ts';
+export {
   type NodeRunFailure,
   NodeRunFailureSchema,
 } from '../../src/run-failure-contract.ts';
@@ -46,6 +52,7 @@ export {
   selectActiveChildStep,
   summarizeRunProgress,
 } from '../../src/run-progress-contract.ts';
+export { type RunFlake, RunFlakeSchema } from '../../src/run-same-files.ts';
 export {
   type OutOfTurnWord,
   OutOfTurnWordSchema,
@@ -106,6 +113,11 @@ export {
   type TransferredRelease,
   TransferredReleaseSchema,
 } from './release-history/contract.ts';
+export {
+  type ReleaseFailureNote,
+  ReleaseFailureNoteSchema,
+} from './release-history/failure-note-contract.ts';
+export { acceptReleaseFailureNotes } from './release-history/failure-notes.ts';
 export { readNodeRelease, readNodeReleases } from './release-history/read.ts';
 export { acceptTransferredReleases } from './release-history/transfer.ts';
 export { type ReadCiRunInput, readCiRun } from './run/ci-run.ts';
@@ -164,6 +176,11 @@ export {
   NodeQueueWaiterSchema,
   readNodeQueue,
 } from './run/node-queue.ts';
+export {
+  followNodeRunChanges,
+  type NodeRunChangesInput,
+  readNodeRunChanges,
+} from './run/run-changes.ts';
 export {
   type NodeRunHistory,
   NodeRunHistorySchema,

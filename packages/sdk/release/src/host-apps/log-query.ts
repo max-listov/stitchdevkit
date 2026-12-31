@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseCompactDurationMs } from '../../../src/compact-duration.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { JOURNAL_NO_ENTRIES_LINE, journalCursorOf } from '../foreign-text/journalctl.ts';
+import type { LogSource } from '../log-follow/source.ts';
 import type { HostAppsReadOptions } from './read-options.ts';
 
 /** One structured process log entry carrying an optional UTC instant and raw payload line. */
@@ -18,6 +19,8 @@ export interface HostAppsLogQueryOptions extends HostAppsReadOptions {
   since?: string;
   /** Include only entries whose payload line contains this literal substring. */
   match?: string;
+  /** Told where this page came from, so that a reader who follows the log is woken by that source. */
+  onSource?: (source: LogSource) => void;
 }
 
 /** One parsed `journalctl --output=json` record with its journal cursor when emitted. */

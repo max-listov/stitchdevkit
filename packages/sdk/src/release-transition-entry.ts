@@ -1,8 +1,9 @@
 /** Browser-safe Zod-only release transition, card presentation and incident journal entry. */
+
+export { ReleasePublicSummarySourceSchema } from './release-public-summary-source.ts';
 export {
   type ReleasePublicSummary,
   ReleasePublicSummarySchema,
-  ReleasePublicSummarySourceSchema,
   type ReleaseTransition,
   type ReleaseTransitionComponent,
   ReleaseTransitionComponentSchema,

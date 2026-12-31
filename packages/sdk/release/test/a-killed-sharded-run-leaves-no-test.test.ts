@@ -9,6 +9,7 @@ import {
 } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until, untilPid } from '../../../../test/fixtures/until.ts';
+import { errnoCodeOf } from '../../src/os-errno.ts';
 import { cachedBuildBinary } from './fixtures/compiled-binary.ts';
 
 /*
@@ -74,6 +75,16 @@ const shardedRun = (options: readonly string[]) => [
   '.',
 ];
 
+/** End a process a failed test left. One that is reaped after it was seen is gone already, which is what is asked. */
+function killIfThere(pid: number): void {
+  if (!isProcessRunning(pid)) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch (error) {
+    if (errnoCodeOf(error) !== 'ESRCH') throw error;
+  }
+}
+
 /** Start `argv`, kill it alone once every test waits, and say that all of them went with it. */
 async function killAndExpectNothingLeft(
   argv: readonly [string, ...string[]],
@@ -98,7 +109,7 @@ async function killAndExpectNothingLeft(
     );
   } finally {
     await stopProcessGroup(run);
-    for (const pid of pids) if (isProcessRunning(pid)) process.kill(pid, 'SIGKILL');
+    for (const pid of pids) killIfThere(pid);
   }
 }
 

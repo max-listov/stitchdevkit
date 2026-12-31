@@ -166,6 +166,7 @@ export type CompatibleLocalCheckCacheReceipt = ReaderOf<
 const DevStandNextCacheKindContract = openEnum([
   'next-dev',
   'next-diagnostics',
+  'next-build',
   'interrupted-removal',
 ]);
 
@@ -175,6 +176,8 @@ const DevStandNextCacheEntryRefusalContract = openEnum([
   'cross-filesystem',
   'unreadable',
   'stand-running',
+  'stand-awake',
+  'needed-to-start',
   'stand-status-unknown',
   'memory-paused',
   'active-run',
@@ -182,6 +185,7 @@ const DevStandNextCacheEntryRefusalContract = openEnum([
   'live',
   'liveness-unmeasurable',
   'occupied',
+  'pinned',
 ]);
 
 const CompatibleDevStandNextCachePlanContract = contractObject({
@@ -216,6 +220,8 @@ const DevStandNextCacheApplyRefusalContract = openEnum([
   'cross-filesystem',
   'unreadable',
   'stand-running',
+  'stand-awake',
+  'needed-to-start',
   'stand-status-unknown',
   'memory-paused',
   'active-run',
@@ -223,6 +229,7 @@ const DevStandNextCacheApplyRefusalContract = openEnum([
   'live',
   'liveness-unmeasurable',
   'occupied',
+  'pinned',
   'stand-changed',
   'identity-changed',
   'changed-after-plan',

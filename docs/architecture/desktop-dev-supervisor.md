@@ -4,7 +4,7 @@ description: Consumer-agnostic process-group owner, Vite dev-server supervision,
 type: architecture
 status: active
 created: 2026-12-04
-updated: 2026-12-09 19:54 +04:00
+updated: 2026-12-30 16:18 +04:00
 ---
 
 # Desktop development supervisor
@@ -39,8 +39,8 @@ survivors and runners, and failing closed with `DEV_RESTART_WORK_ACTIVE` if acti
 survivor open), starts `appCommand` inside a detached process group of its own, merges child
 stdout/stderr and the read-write native log FIFO (`openLogFifo`) into a daily/size-rotating
 gzip-archived log (`DevLogWriter`), records supervision facts into `events/dev-<YYYY-MM-DD>.jsonl`
-(`createDevEventJournal`), watches declared `lockfiles` (`watchLockfiles` via `statOrNull` +
-`fileSha256OrNull`), and drains the group on leader exit (`onDesktopDevLeaderExit`).
+(`createDevEventJournal`), watches declared `lockfiles` (`watchLockfiles`: told by the file system, it compares
+`fileSha256OrNull` once a lockfile has stood still for the settle time), and drains the group on leader exit (`onDesktopDevLeaderExit`).
 
 When a non-online manager entry fails before or during startup, `diagnoseOwnerFailure` inspects the
 last `owner failed` line after the last `owner pid <pid> starting` line in `stack.logFile`, falls

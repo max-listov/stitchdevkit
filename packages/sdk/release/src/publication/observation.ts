@@ -109,6 +109,8 @@ export interface PublicationTransition {
   transitionKey?: string;
   /** The publisher's account of the stage, at most `PUBLICATION_STAGE_DETAIL_MAX` characters. */
   detail?: string;
+  publishedAt?: string | undefined;
+  pausedBefore?: string | undefined;
 }
 
 export interface PublicationRunDeclaration {
@@ -181,6 +183,12 @@ export function publicationEvent(input: {
       tag: input.run.tag ?? null,
       durationMs: input.transition.durationMs ?? null,
       ...(input.transition.detail ? { detail: input.transition.detail } : {}),
+      ...(input.transition.publishedAt
+        ? { publishedAt: input.transition.publishedAt }
+        : {}),
+      ...(input.transition.pausedBefore
+        ? { pausedBefore: input.transition.pausedBefore }
+        : {}),
       ...(input.run.releaseIntent ? { releaseIntent: input.run.releaseIntent } : {}),
       ...(input.run.actor ? { actor: input.run.actor } : {}),
       ...(input.run.attemptNumber !== undefined

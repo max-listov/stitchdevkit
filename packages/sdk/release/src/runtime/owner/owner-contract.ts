@@ -6,6 +6,11 @@ import {
 } from '../../apps-control/contract.ts';
 import { RuntimeProposalSchema } from '../../contract/runtime-owner.ts';
 import {
+  LOG_FOLLOW_HEARTBEAT_MS,
+  LOG_FOLLOW_LIFETIME_MS,
+  LOG_FOLLOW_MAX_FRAME_BYTES,
+} from '../../log-follow/policy.ts';
+import {
   DevStandPinGrantsSchema,
   DevStandPinOutcomeSchema,
 } from '../../node/dev-stands/contract.ts';
@@ -45,6 +50,7 @@ import {
   SearchInputSchema,
   SearchOutputSchema,
   StartInputSchema,
+  TargetLogsFollowInputSchema,
   TargetLogsInputSchema,
   TransitionExecuteInputSchema,
   TransitionInputSchema,
@@ -257,6 +263,20 @@ export const runtimeOwnerContract = defineContract(
       desc: 'Follow one channel of a target’s own output with an identity-bound cursor',
       input: TargetLogsInputSchema,
       output: RuntimeTargetLogSliceSchema,
+    },
+    'target-logs-follow': {
+      method: 'POST',
+      effect: 'read',
+      path: '/targets/logs/follow',
+      desc: 'Subscribe to one channel of a target’s own output: a page when it gains lines, nothing while it is quiet',
+      input: TargetLogsFollowInputSchema,
+      stream: {
+        item: RuntimeTargetLogSliceSchema,
+        format: 'sse',
+        lifetimeMs: LOG_FOLLOW_LIFETIME_MS,
+        heartbeatMs: LOG_FOLLOW_HEARTBEAT_MS,
+        maxFrameBytes: LOG_FOLLOW_MAX_FRAME_BYTES,
+      },
     },
     cancel: {
       method: 'POST',

@@ -168,11 +168,12 @@ export async function readNodeReleaseLog(
               },
             },
           };
-          await writeState(stateRoot, nextState);
+          await writeState(stateRoot, nextState, stateCache?.encodedRecords);
           await stateCache?.storeAfterPersist({
             stateRoot,
             state: nextState,
             unknownKeys: [],
+            sameRecords: true,
           });
         }
         result = {

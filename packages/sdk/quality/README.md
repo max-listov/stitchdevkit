@@ -113,6 +113,7 @@ without `typescript` installed is refused.
 
 ```bash
 devkit quality check
+devkit quality check --fresh    # read every file again
 devkit quality scan packages/backend/src packages/frontend/src
 devkit quality policy --write   # remove the values that repeat the Biome preset
 ```
@@ -430,6 +431,43 @@ under Node 24 as well as Bun: every `stitchdevkit/quality` module subpath import
 that parse Markdown frontmatter or read files through Bun built-ins — `Bun.YAML`, `Bun.file`,
 `Bun.Glob` in the backlog, document-stamp and research-contract modules — need Bun.
 
+## A check does not read unchanged files again
+
+`devkit quality check` remembers what it found nothing in, and the next check reads what changed since. It says so
+in the step: `nothing changed since 2026-12-30 01:01Z, when it was clean`, or
+`3 changed file(s) read; 4675 were clean before`.
+
+| Step | Answered from the memory while these are the same |
+|---|---|
+| `biome`, whole | every file of the tree, the version of Biome, its configuration with what it takes from packages, the installed packages |
+| `biome`, a file | the file itself, the version of Biome, the configuration, every `package.json`, `tsconfig*.json`, `.gitignore` and `.editorconfig` |
+| `semantic quality`, a file | the file itself, every `package.json`, `rules.strictSignals` of the passport |
+| `semantic quality`, rules that judge a module by the others | every file of the tree, the installed packages, the code and JSON files Git ignores |
+| `typescript coverage`, `import boundary` | the same |
+
+- The code of DevKit belongs to each of them, by its content: a build of the working tree under the number of a
+  release starts an empty memory.
+- Only a clean answer is kept. As soon as Biome says a word about the changed files, it is run over everything, and
+  what it says then is what the check says.
+- Rules that read other files than the one they judge, such as `noImportCycles`, are asked of the whole tree each
+  time something changed. Biome itself names them. Where a comment may silence such a rule, where an override turns on
+  a whole domain or where more than half of the files changed, Biome reads everything.
+- A file that asked another module for a type is read each time, and so is a file with a finding.
+- Files that changed while a step was reading them: what it found is not kept.
+- The dependency pins, the policy, the diff against `HEAD`, the names of the owner and the documents are read each time.
+
+The memory lies in the cache folder of the account (`~/.cache/stitchdevkit/quality-check` on Linux), one folder for
+each repository, and is dropped after a month without a check. A stage of a gate has a home folder of its own, so it
+starts with an empty one.
+
+## Folders called like build output
+
+In a repository, output is what Git ignores. A folder with files of Git is read under any name: `src/build/`, `vendor/` and a committed `dist/` are source like the rest. New files that Git does not ignore count too, so a check before the first commit says the same as one after it. Only `node_modules` and `generated` are never read by the rules of the code.
+
+The names `build`, `dist`, `.next` and `vendor` decide only in a tree without Git.
+
+`devkit quality owner-leaks` says what it did not read: lock files, source maps, files over 8 MiB, and of the files you name also binaries and links. `--json` has them all in `unread`, each with `file` and `why`.
+
 ## Rule links
 
 `devkit quality about` says whether `.passport.json` describes the project in one line (`about.description`)
@@ -527,6 +565,7 @@ Imports in `.vue`, `.svelte`, `.astro` and `.mdx` files count, and so do the imp
      - either the explicit path declared in the paired private workspace's `.passport.json` under `rules.privateNames` (fails closed when that file is missing; `rules.privateNames` is refused in public/client passports),
      - or the conventional `.devkit/private-names.txt` inside the paired private workspace.
    - **Clean CI machines:** when no dictionary exists on the machine and no explicit file was requested, `devkit quality check` passes safely and explicitly reports `private-name dictionary not present on this machine`.
+   - **Folders of others:** a folder beside the repository that this account may not read is passed over, and the summary counts such folders, because one of them could be the paired workspace. The paired workspace itself fails closed when its dictionary cannot be read.
    - **Dictionary syntax (`private-names.txt`):**
      - Blank lines and `# ...` comments are ignored.
      - Bare entries match case-insensitively as whole words/phrases (Unicode-aware word boundaries, supporting Latin and Cyrillic, so `HomeTV` matches `hometv` without matching `myhometv2`).
@@ -798,6 +837,47 @@ there is shown twice. The semantic rule `service-app-in-applications` refuses th
 `<Name> Service.app` in such a folder, written as one string or joined from parts, in product code and
 scripts. Its place is `~/.local/libexec`. Code that names the earlier place on purpose, to move a service
 out of it, carries `// service-app-place: <reason>`; a reason that explains nothing is refused.
+
+## Swift
+
+`devkit quality check` reads the `.swift` files Git lists, wherever they lie, so `rules.scan.roots` does not name them.
+Comments and text in quotes are no code. A repository without Swift has nothing to declare.
+
+`swift-popover-by-hand` refuses `show(relativeTo:…)` of `NSPopover`, also broken over lines or taken as a function. AppKit
+gives the popover its place once, before SwiftUI has said how large the content is, so near an edge it grows out of the screen.
+
+| Instead | When |
+|---|---|
+| `StitchPopover` of `stitchkit-macos` | the popover is opened from AppKit |
+| `.popover(isPresented:)` | the view that opens it is SwiftUI |
+
+```swift
+StitchPopover { LampCard(lamp: lamp) }.show(at: rect, of: view, edge: .bottom)
+```
+
+Without `at:` it is shown at the whole view. `edge` is the side as it is seen on the screen: `.top`, `.bottom`, `.leading` or `.trailing`.
+
+Another place needs `// popover-place: <reason>` beside the call or above it; a reason that explains nothing is refused. The share
+menu, `NSSharingServicePicker`, has a method of the same name and passes when its type is written in the same file.
+
+## The rights of other programs
+
+A service that lets other programs in keeps what each may do in one shape: who, where, which ability, which action and
+for how long. `defineAccess` of `stitchkit/local-service/contract` declares it, and `createLocalAccessStore` asks the owner, answers
+before each action and takes a right back.
+
+The semantic rule `client-rights-by-hand` finds such a service by `createLocalClientStore` of `stitchkit/local-service` in product code, and refuses:
+
+| What | Why |
+|---|---|
+| A repository that opens the store and never calls `defineAccess` | What a program may do has no declared place, action or end. |
+| A list of words in the `policySchema` of the store: an array, a set or the keys of a record of `z.enum` or literals | `camera` in such a list opens every camera, for good. Each word is an ability of `defineAccess`. |
+
+The schema is read through constants, `extend`, spread shapes and the other packages of the repository, and the list is named
+where it is written. A list of names, such as the devices of a client, passes.
+
+A service that keeps its clients without the store of StitchKit is not found. A repository that moves later defers the rule with
+its reason: `"deferred": { "client-rights-by-hand": "…" }` under `rules` of the passport.
 
 ## The folders of a program
 

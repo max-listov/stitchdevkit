@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import type { ReleaseObservationIdentity } from '../contract/observation.ts';
-import { SshAgentPolicySchema } from '../contract/project-schema.ts';
+import { SshAgentPolicySchema } from '../contract/ssh-agent-policy.ts';
 import {
   runStageCommand,
   STAGE_OUTPUT_MAX_BYTES,

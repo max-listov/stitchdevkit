@@ -358,7 +358,7 @@ export async function runDevkitNodeTerminalCli(input: {
     defineCliCommand({
       name: 'dev-stand-next-cache-plan',
       description:
-        'Plan the removal of stale .next/dev and .next/diagnostics caches of stopped dev stands; changes nothing, and with --json prints the plan for apply.',
+        'Plan the removal of what Next.js left in stopped dev stands, in whatever directory; changes nothing, and with --json prints the plan for apply.',
       input: z.strictObject({
         'max-age-hours': z.coerce.number().int().min(0).max(8_760).optional(),
       }),

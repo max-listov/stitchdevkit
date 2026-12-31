@@ -240,13 +240,24 @@ describe('the diff weakening detector sees the direct forms of weakening', () =>
     expect(run.err).toContain('The diff weakening detector stopped');
   });
 
-  test('build output and dependencies are not read, whatever their size', async () => {
+  test('build output and dependencies are not read, and a folder of source called build is', async () => {
     const root = await committedRepo({
-      'dist/a.test.js': "test('a', () => {});\n",
+      '.gitignore': 'dist/\n',
+      'src/build/b.test.js': "test('b', () => {});\n",
       'packages/x/node_modules/y/index.test.js': "test('y', () => {});\n",
     });
+    await mkdir(path.join(root, 'dist'));
     await writeFile(path.join(root, 'dist/a.test.js'), "test.skip('a', () => {});\n");
     await rm(path.join(root, 'packages/x/node_modules/y/index.test.js'));
     expect(await findDiffWeakeningFindings({ root })).toEqual([]);
+
+    await writeFile(
+      path.join(root, 'src/build/b.test.js'),
+      "test.skip('b', () => {});\n",
+    );
+    const found = await findDiffWeakeningFindings({ root });
+    expect(found.map(({ file }) => path.relative(root, file))).toEqual([
+      'src/build/b.test.js',
+    ]);
   });
 });

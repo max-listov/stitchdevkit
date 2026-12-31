@@ -11,7 +11,11 @@ import {
   reconcileReleasesCollection,
 } from './console-model.ts';
 import type { AppsNodeState, AppsPeerFetcher } from './console-nodes.ts';
-import { type AppsReleaseEntry, linkPreviousVersions } from './console-releases.ts';
+import {
+  type AppsReleaseEntry,
+  linkPreviousVersions,
+  type WatchLocalReleases,
+} from './console-releases.ts';
 import type { AppsNodeActivity } from './console-telemetry.ts';
 
 interface AppsBackgroundDeps {
@@ -27,11 +31,14 @@ interface AppsBackgroundDeps {
   readonly readLocalReleases?: (
     localNodeId: string,
   ) => Promise<readonly AppsReleaseEntry[]>;
+  readonly watchLocalReleases?: WatchLocalReleases;
 }
 
 const PEER_SNAPSHOT_INTERVAL_MS = 5_000;
 const LOCAL_DOMAINS_INTERVAL_MS = 15_000;
 const RELEASES_INTERVAL_MS = 30_000;
+/** A read that is late, or has nothing to read yet, is not asked for again at once. */
+const LEAST_PAUSE_MS = 1_000;
 
 function mergeAllNodeReleases(model: AppsConsoleModel): void {
   const all: AppsReleaseEntry[] = [];
@@ -104,8 +111,10 @@ export function createAppsBackgroundController(input: {
   let lastDomainsAt = 0;
   let releasesBusy = false;
   let lastReleasesAt = 0;
+  let hasOwnReleases = false;
+  let stopFollowing: (() => void) | undefined;
   let initialized = false;
-  let backgroundTimer: ReturnType<typeof setInterval> | undefined;
+  let backgroundTimer: ReturnType<typeof setTimeout> | undefined;
 
   const ensurePeerEntry = (alias: string): AppsNodeState => {
     const existing = model.nodes.get(alias);
@@ -163,21 +172,18 @@ export function createAppsBackgroundController(input: {
       });
   };
 
+  /** The peers whose state is on the screen. */
+  const shownPeers = (): readonly string[] => {
+    if (!deps.peerFetcher) return [];
+    if (model.view === 'nodes') return model.peerAliases;
+    if (model.nodeMode === 'overlay')
+      return model.peerAliases.filter((alias) => model.overlayEnabledPeers.has(alias));
+    return model.activeNodeAlias === 'local' ? [] : [model.activeNodeAlias];
+  };
+
   const pollRelevantPeers = (force = false) => {
-    if (isDone() || !deps.peerFetcher) return;
-    if (model.view === 'nodes') {
-      for (const alias of model.peerAliases) pollPeerSnapshot(alias, force);
-      return;
-    }
-    if (model.nodeMode === 'overlay') {
-      for (const alias of model.peerAliases) {
-        if (model.overlayEnabledPeers.has(alias)) pollPeerSnapshot(alias, force);
-      }
-      return;
-    }
-    if (model.activeNodeAlias !== 'local') {
-      pollPeerSnapshot(model.activeNodeAlias, force);
-    }
+    if (isDone()) return;
+    for (const alias of shownPeers()) pollPeerSnapshot(alias, force);
   };
 
   const pollLocalDomains = (force = false) => {
@@ -201,61 +207,67 @@ export function createAppsBackgroundController(input: {
       });
   };
 
-  const pollReleases = (force = false) => {
-    if (isDone() || releasesBusy) return;
-    if (!deps.readLocalReleases && !deps.peerFetcher) return;
+  /** The releases of this machine: read when they change, never by the clock. */
+  const readOwnReleases = async (): Promise<void> => {
+    if (isDone() || !deps.readLocalReleases) return;
+    const localId =
+      model.snapshot?.node?.nodeId ?? model.nodes.get('local')?.nodeId ?? 'local';
+    try {
+      const entries = await deps.readLocalReleases(localId);
+      if (isDone() || abort.signal.aborted) return;
+      hasOwnReleases = true;
+      const localState = model.nodes.get('local');
+      if (localState) {
+        model.nodes.set('local', {
+          ...localState,
+          nodeId: localId,
+          releaseEntries: entries,
+          lastReleasesAt: Date.now(),
+        });
+      }
+      mergeAllNodeReleases(model);
+      onChange();
+    } catch {
+      // tolerates: local release journal read failure preserves any prior entries.
+    }
+  };
+
+  const followOwnReleases = async (): Promise<void> => {
+    try {
+      const close = await deps.watchLocalReleases?.(() => void readOwnReleases());
+      if (isDone() || abort.signal.aborted) close?.();
+      else stopFollowing = close;
+    } catch {
+      // tolerates: a history this account cannot watch is read when the console opens it.
+    }
+    await readOwnReleases();
+  };
+
+  /** Another machine is asked by the clock: the console holds no subscription to what it tells. */
+  const pollPeerReleases = (force = false) => {
+    const fetcher = deps.peerFetcher;
+    if (isDone() || releasesBusy || !fetcher) return;
     if (!force && Date.now() - lastReleasesAt < RELEASES_INTERVAL_MS) return;
     releasesBusy = true;
     lastReleasesAt = Date.now();
-
-    const localId =
-      model.snapshot?.node?.nodeId ?? model.nodes.get('local')?.nodeId ?? 'local';
-    const tasks: Array<Promise<void>> = [];
-
-    if (deps.readLocalReleases) {
-      tasks.push(
-        deps
-          .readLocalReleases(localId)
-          .then((entries) => {
-            if (isDone() || abort.signal.aborted) return;
-            const localState = model.nodes.get('local');
-            if (localState) {
-              model.nodes.set('local', {
-                ...localState,
-                nodeId: localId,
-                releaseEntries: entries,
-                lastReleasesAt: Date.now(),
-              });
-            }
-          })
-          // tolerates: local release journal read failure preserves any prior entries.
-          .catch(() => undefined),
-      );
-    }
-
-    if (deps.peerFetcher) {
-      const fetcher = deps.peerFetcher;
-      for (const alias of model.peerAliases) {
-        const state = ensurePeerEntry(alias);
-        const nodeId = state.snapshot?.node?.nodeId ?? state.nodeId;
-        tasks.push(
-          fetcher
-            .fetchReleases(alias, nodeId, { signal: abort.signal })
-            .then((entries) => {
-              if (isDone() || abort.signal.aborted) return;
-              const latest = model.nodes.get(alias) ?? state;
-              model.nodes.set(alias, {
-                ...latest,
-                releaseEntries: entries,
-                lastReleasesAt: Date.now(),
-              });
-            })
-            // tolerates: unreachable remote peer release poll leaves local & other peer releases intact.
-            .catch(() => undefined),
-        );
+    const tasks = model.peerAliases.map(async (alias) => {
+      const state = ensurePeerEntry(alias);
+      const nodeId = state.snapshot?.node?.nodeId ?? state.nodeId;
+      try {
+        const entries = await fetcher.fetchReleases(alias, nodeId, {
+          signal: abort.signal,
+        });
+        if (isDone() || abort.signal.aborted) return;
+        const latest = model.nodes.get(alias) ?? state;
+        model.nodes.set(alias, {
+          ...latest,
+          releaseEntries: entries,
+          lastReleasesAt: Date.now(),
+        });
+      } catch {
+        // tolerates: unreachable remote peer release poll leaves local & other peer releases intact.
       }
-    }
-
+    });
     void Promise.all(tasks)
       .then(() => {
         if (isDone() || abort.signal.aborted) return;
@@ -265,6 +277,33 @@ export function createAppsBackgroundController(input: {
       .finally(() => {
         releasesBusy = false;
       });
+  };
+
+  /**
+   * One timer until the first thing on the screen that is due. The processes of another machine, the ports and the
+   * nginx of this one are facts of their systems, which tell nobody when they change; what is not shown is not asked.
+   */
+  const wakeWhenDue = (): void => {
+    clearTimeout(backgroundTimer);
+    if (isDone() || !initialized) return;
+    const due = [
+      ...shownPeers().map(
+        (alias) => (peerSnapshotStamp.get(alias) ?? 0) + PEER_SNAPSHOT_INTERVAL_MS,
+      ),
+      ...(deps.readLocalDomains ? [lastDomainsAt + LOCAL_DOMAINS_INTERVAL_MS] : []),
+      ...(deps.peerFetcher ? [lastReleasesAt + RELEASES_INTERVAL_MS] : []),
+    ];
+    if (due.length === 0) return;
+    const left = Math.min(...due) - Date.now();
+    backgroundTimer = setTimeout(
+      () => {
+        pollRelevantPeers();
+        pollLocalDomains();
+        pollPeerReleases();
+        wakeWhenDue();
+      },
+      Math.max(LEAST_PAUSE_MS, left),
+    );
   };
 
   const start = () => {
@@ -293,22 +332,13 @@ export function createAppsBackgroundController(input: {
           applyTopologyConfig(model, config, discovered, deps);
           onChange();
           pollRelevantPeers(true);
-          pollReleases(true);
+          pollPeerReleases(true);
         })
         // tolerates: peer discovery or config load failure leaves local console operational.
         .catch(() => undefined);
-    } else if (deps.readLocalReleases) {
-      pollReleases(true);
     }
-
-    if (deps.peerFetcher || deps.readLocalDomains || deps.readLocalReleases) {
-      backgroundTimer = setInterval(() => {
-        if (isDone()) return;
-        pollRelevantPeers(false);
-        pollLocalDomains(false);
-        pollReleases(false);
-      }, 2_500);
-    }
+    void followOwnReleases();
+    wakeWhenDue();
   };
 
   const saveConfig = () => {
@@ -337,7 +367,8 @@ export function createAppsBackgroundController(input: {
   };
 
   const stop = () => {
-    clearInterval(backgroundTimer);
+    clearTimeout(backgroundTimer);
+    stopFollowing?.();
     abort.abort();
   };
 
@@ -346,13 +377,15 @@ export function createAppsBackgroundController(input: {
     stop,
     onLocalInventoryUpdated: () => {
       pollLocalDomains(lastDomainsAt === 0);
-      if (lastReleasesAt === 0 && deps.readLocalReleases) pollReleases(true);
+      if (!hasOwnReleases) void readOwnReleases();
     },
     onNodeChanged: () => {
       pollRelevantPeers(true);
+      wakeWhenDue();
     },
     onReleasesOpened: () => {
-      pollReleases(true);
+      void readOwnReleases();
+      pollPeerReleases(true);
     },
     saveConfig,
   };

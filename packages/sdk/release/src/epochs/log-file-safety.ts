@@ -1,11 +1,8 @@
 import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing, lstatOrNull, orNullWhenAbsent } from '../../../src/fs-presence.ts';
-import {
-  COMMIT_PLACEHOLDER,
-  type LogFile,
-  type LogRefusalReason,
-} from './baseline-contract.ts';
+import type { LogFile, LogRefusalReason } from './baseline-contract.ts';
+import { COMMIT_PLACEHOLDER } from './declaration-contract.ts';
 
 /** What `lstat` says about a file, in the fields the inventory and its digest carry. */
 export type LogFileFacts = Pick<

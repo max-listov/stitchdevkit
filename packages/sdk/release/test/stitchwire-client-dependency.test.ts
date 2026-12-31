@@ -19,10 +19,17 @@ test('the published Door 7 client shares the SDK installation of each peer', asy
   );
   const wire = await installedDependency('@stitchwire/client', root);
   if (!wire) throw new Error('StitchWire client is missing');
-  expect(sdk.dependencies[wire.metadata.name]).toBe(wire.metadata.version);
+  /* A dev build stands in for the release the pin names, and no range admits its own number. */
+  const releaseOf = (name: string, installed: string) =>
+    DEV_SDK_VERSION_PATTERN.test(installed)
+      ? (sdk.dependencies[name] ?? installed)
+      : installed;
+  const { name: wireName, version: wireVersion } = wire.metadata;
+  const pinned = sdk.dependencies[wireName];
+  expect(pinned).toBe(releaseOf(wireName, wireVersion));
   /* The repository's own scripts import the client too: one version in both manifests. */
   const repository = await Bun.file(path.join(root, '../../package.json')).json();
-  expect(repository.devDependencies?.[wire.metadata.name]).toBe(wire.metadata.version);
+  expect(repository.devDependencies?.[wireName]).toBe(pinned);
   expect(wire.metadata.dependencies).toEqual({});
   expect(LOCAL_API_VERSION).toBe(7);
   for (const name of ['stitchkit', 'zod']) {
@@ -31,12 +38,9 @@ test('the published Door 7 client shares the SDK installation of each peer', asy
     const wirePeer = await installedDependency(name, wire.root);
     if (!range || !sdkPeer || !wirePeer) throw new Error(`Missing client peer: ${name}`);
     expect(wirePeer.root).toBe(sdkPeer.root);
-    /* A dev build stands in for the release the pin names, and no range admits its own number. */
-    const installed = sdkPeer.metadata.version;
-    const release = DEV_SDK_VERSION_PATTERN.test(installed)
-      ? (sdk.dependencies[name] ?? installed)
-      : installed;
-    expect(Bun.semver.satisfies(release, range)).toBe(true);
+    expect(Bun.semver.satisfies(releaseOf(name, sdkPeer.metadata.version), range)).toBe(
+      true,
+    );
   }
 });
 

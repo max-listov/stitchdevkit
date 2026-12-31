@@ -168,7 +168,8 @@ checkout to `previewPackage`. For a package whose owner publishes a local dev ar
    `scripts/release(s)`, and standalone folders with a `bun.lock` of their own (skipping nested
    manifests shipped inside a publishable package's `files` payload, and folders Git ignores). A
    `package.json` that is neither a workspace member nor has a lockfile beside it, such as a template,
-   is not installed by anything: `add` and `retire` leave it as it is and print it as skipped.
+   is not installed by anything: `add` and `retire` leave it as it is and print it as skipped. So is one
+   under `fixtures/`, `fixture/` or `__fixtures__/`, with a lockfile or without: a test reads it.
 3. **Overrides:** `add` sets `overrides.<name>` to the archive in every install root that resolves
    the package (resolved by workspace membership via `resolveConsumerInstallRoots`, plus any root
    whose `bun.lock` holds a transitive copy). Unrelated `overrides` or `resolutions` entries for

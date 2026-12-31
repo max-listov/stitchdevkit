@@ -20,6 +20,7 @@ export const InstallerDefectSchema = z.enum([
   'one-signature-only',
   'runtime-by-name',
   'takes-any-file',
+  'trusts-exit-code',
 ]);
 export type InstallerDefect = z.infer<typeof InstallerDefectSchema>;
 
@@ -64,6 +65,13 @@ mkdir -p "$ROOT" "$HOME/.local/bin"
 exec 9>"$ROOT/lock"
 ${has('mkdir-lock') ? `mkdir "$ROOT/lock.d" 2>/dev/null || { say 'another installation is running'; exit 2; }; trap 'rmdir "$ROOT/lock.d"' EXIT` : unless('no-lock', `bun -e 'const {dlopen}=require("bun:ffi");const l=dlopen(process.platform==="darwin"?"libSystem.B.dylib":"libc.so.6",{flock:{args:["int","int"],returns:"int"}});process.exit(l.symbols.flock(9,6)===0?0:1)' 9>&9 || { say 'another installation is running'; exit 2; }`)}
 sleep 0.4
+if [ -z "$FROM" ]; then
+  FROM="$ROOT/download"; mkdir -p "$FROM"
+  for FILE in SHA256SUMS SHA256SUMS.sig manifest.json demo-tool.sh; do
+    STATUS="$(curl --silent --fail --retry 3 --write-out '%{http_code}' --output "$FROM/$FILE" "https://github.com/example/demo-tool/releases/download/v$VERSION/$FILE")" || STATUS=000
+    case "$STATUS" in ${has('trusts-exit-code') ? '[1-9]*' : '2??'}) ;; *) say 'the release cannot be read'; exit 3 ;; esac
+  done
+fi
 ${unless(
   'no-signature-check',
   `bun -e "$(cat <<'JS'

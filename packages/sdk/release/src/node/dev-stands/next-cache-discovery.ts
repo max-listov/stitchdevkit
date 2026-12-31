@@ -1,52 +1,16 @@
-import type { Stats } from 'node:fs';
-import { lstat, readdir, readFile, readlink, realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { errnoCodeOf } from '../../../../src/os-errno.ts';
-import {
-  DEV_STAND_NEXT_CACHE_REMOVING_PREFIX,
-  type DevStandNextCacheEntryRefusal,
-  type DevStandNextCacheIdentity,
-  type DevStandNextCacheKind,
-} from './next-cache-schema.ts';
+import type { DevStandNextCacheIdentity } from './next-cache-schema.ts';
 
-const MAX_NEXT_SEARCH_DEPTH = 4;
-const MAX_DIRECTORIES_VISITED = 2_048;
 const NS_PER_MS = 1_000_000n;
 const NS_PER_SECOND = 1_000_000_000n;
-
-const SKIPPED_SEARCH_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  'out',
-  'coverage',
-  'vendor',
-  'target',
-  'releases',
-]);
-
-export interface DiscoveredNextCacheTarget {
-  readonly relativePath: string;
-  readonly absolutePath: string;
-  readonly nextDirPath: string;
-  readonly appDirPath: string;
-  readonly kind: DevStandNextCacheKind;
-  readonly identity: DevStandNextCacheIdentity;
-  readonly preRefusal: Extract<
-    DevStandNextCacheEntryRefusal,
-    'symlink' | 'not-a-directory' | 'cross-filesystem'
-  > | null;
-}
 
 export interface ProcessLivenessSample {
   readonly cwd: string;
   readonly exe: string | null;
   readonly fds: readonly string[];
-}
-
-export function identityOfStats(stats: Stats): DevStandNextCacheIdentity {
-  return { dev: stats.dev, ino: stats.ino };
 }
 
 export function sameCacheIdentity(
@@ -76,143 +40,6 @@ export function isExpiredAt(
   maxAgeMs: number,
 ): boolean {
   return BigInt(nowMs) * NS_PER_MS - lastUsedNs >= BigInt(maxAgeMs) * NS_PER_MS;
-}
-
-function classifyNextChildKind(name: string): DevStandNextCacheKind | null {
-  if (name === 'dev') return 'next-dev';
-  if (name === 'diagnostics') return 'next-diagnostics';
-  if (name.startsWith(DEV_STAND_NEXT_CACHE_REMOVING_PREFIX)) return 'interrupted-removal';
-  return null;
-}
-
-function preRefusalOf(
-  stats: Stats,
-  rootDev: number,
-): DiscoveredNextCacheTarget['preRefusal'] {
-  if (stats.isSymbolicLink()) return 'symlink';
-  if (!stats.isDirectory()) return 'not-a-directory';
-  if (stats.dev !== rootDev) return 'cross-filesystem';
-  return null;
-}
-
-/**
- * Discovers `.next/dev`, `.next/diagnostics`, and interrupted staging removals under a stand's
- * `projectRoot` without following symlinks or crossing filesystem boundaries.
- */
-export async function discoverNextCacheTargets(
-  projectRoot: string,
-): Promise<DiscoveredNextCacheTarget[]> {
-  let rootStats: Stats;
-  try {
-    rootStats = await lstat(projectRoot);
-  } catch (error) {
-    if (isMissing(error)) return [];
-    throw error;
-  }
-  if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) return [];
-
-  const canonicalRoot = await realpath(projectRoot).catch(() =>
-    // tolerates: root that vanished or cannot resolve falls back to the declared path.
-    path.resolve(projectRoot),
-  );
-  const found: DiscoveredNextCacheTarget[] = [];
-  const queue: Array<{ absDir: string; relDir: string; depth: number }> = [
-    { absDir: canonicalRoot, relDir: '', depth: 0 },
-  ];
-  let visited = 0;
-
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-    visited += 1;
-    if (visited > MAX_DIRECTORIES_VISITED) break;
-    let names: string[];
-    try {
-      names = (await readdir(next.absDir)).sort();
-    } catch (error) {
-      if (isMissing(error)) continue;
-      const code = errnoCodeOf(error);
-      if (code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR') continue;
-      throw error;
-    }
-
-    for (const name of names) {
-      const childAbs = path.join(next.absDir, name);
-      const childRel = next.relDir === '' ? name : `${next.relDir}/${name}`;
-      if (name === '.next') {
-        let nextStats: Stats;
-        try {
-          nextStats = await lstat(childAbs);
-        } catch (error) {
-          if (isMissing(error)) continue;
-          throw error;
-        }
-        const nextPreRefusal = preRefusalOf(nextStats, rootStats.dev);
-        if (nextPreRefusal !== null) {
-          if (nextPreRefusal === 'symlink') {
-            found.push({
-              relativePath: childRel,
-              absolutePath: childAbs,
-              nextDirPath: childAbs,
-              appDirPath: next.absDir,
-              kind: 'next-dev',
-              identity: identityOfStats(nextStats),
-              preRefusal: 'symlink',
-            });
-          }
-          continue;
-        }
-        let nextChildren: string[];
-        try {
-          nextChildren = (await readdir(childAbs)).sort();
-        } catch (error) {
-          if (isMissing(error)) continue;
-          const code = errnoCodeOf(error);
-          if (code === 'EACCES' || code === 'EPERM') continue;
-          throw error;
-        }
-        for (const leaf of nextChildren) {
-          const kind = classifyNextChildKind(leaf);
-          if (kind === null) continue;
-          const leafAbs = path.join(childAbs, leaf);
-          let leafStats: Stats;
-          try {
-            leafStats = await lstat(leafAbs);
-          } catch (error) {
-            if (isMissing(error)) continue;
-            throw error;
-          }
-          found.push({
-            relativePath: `${childRel}/${leaf}`,
-            absolutePath: leafAbs,
-            nextDirPath: childAbs,
-            appDirPath: next.absDir,
-            kind,
-            identity: identityOfStats(leafStats),
-            preRefusal: preRefusalOf(leafStats, rootStats.dev),
-          });
-        }
-        continue;
-      }
-
-      if (next.depth >= MAX_NEXT_SEARCH_DEPTH) continue;
-      if (name.startsWith('.') || SKIPPED_SEARCH_DIRS.has(name)) continue;
-      let childStats: Stats;
-      try {
-        childStats = await lstat(childAbs);
-      } catch (error) {
-        if (isMissing(error)) continue;
-        throw error;
-      }
-      if (
-        childStats.isSymbolicLink() ||
-        !childStats.isDirectory() ||
-        childStats.dev !== rootStats.dev
-      )
-        continue;
-      queue.push({ absDir: childAbs, relDir: childRel, depth: next.depth + 1 });
-    }
-  }
-
-  return found.sort((left, right) => left.relativePath.localeCompare(right.relativePath));
 }
 
 /**
@@ -318,7 +145,7 @@ function pathWithin(candidate: string, ancestor: string): boolean {
 }
 
 /**
- * Checks whether any live process references the cache target, its enclosing `.next` directory
+ * Checks whether any live process references the cache target, its enclosing Next.js directory
  * (via `cwd`, `exe`, or open `fd`), or runs directly inside the owning app directory (`cwd`/`exe`).
  */
 export function evaluateNextCacheLiveness(input: {

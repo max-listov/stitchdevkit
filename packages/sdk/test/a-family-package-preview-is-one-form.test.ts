@@ -443,7 +443,7 @@ describe('one unified vendor/ preview form for every family package including De
 
   test('admits publishDevSdk prereleases (X.Y.Z-dev.s<12hex>) matching or above pin base version, and refuses older or invalid previews', async () => {
     const devSame = '0.154.0-dev.s0123456789ab';
-    const devNewer = '0.154.1-dev.s0123456789ab';
+    const devNewer = '0.155.0-dev.s0123456789ab';
     const devOlder = '0.152.9-dev.s0123456789ab';
     expect(previewVersionAgreesWithPin(devSame, '0.154.0')).toBe(true);
     expect(previewVersionAgreesWithPin(devSame, '>=0.154.0 <1')).toBe(true);
@@ -491,7 +491,7 @@ describe('one unified vendor/ preview form for every family package including De
       await writeFile(entry, 'export {};\n');
       return entry;
     };
-    expect(await programStitchkitRefusal(await makeEntry(devSame))).toBeNull();
+    expect(await programStitchkitRefusal(await makeEntry(devNewer))).toBeNull();
     expect(await programStitchkitRefusal(await makeEntry(devOlder))).toContain(
       'runtime-program-stitchkit-unsupported',
     );

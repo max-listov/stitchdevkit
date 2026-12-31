@@ -4,6 +4,7 @@ import {
   runFiniteCommand,
 } from '../../../src/command.ts';
 import { errnoCodeOf } from '../../../src/os-errno.ts';
+import { parseCpuTimeMs } from '../system/ps-time.ts';
 import { causeTree } from '../terminal/cause-tree.ts';
 import { VITE_WATCH_LIMITS } from './vite-watch.ts';
 
@@ -94,21 +95,6 @@ export async function httpAnswers(
 ): Promise<boolean> {
   const result = await httpProbeDevServer(url, timeoutMs, options);
   return result.status === 'answered';
-}
-
-/**
- * Parse `ps` cumulative CPU time in milliseconds.
- * Accepts both macOS (`MM:SS.cc`, `HH:MM:SS.cc`, `DD-HH:MM:SS.cc`) and Linux (`HH:MM:SS`,
- * `DD-HH:MM:SS`) formats; returns `null` on malformed input.
- */
-export function parseCpuTimeMs(text: string): number | null {
-  const match = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+(?:\.\d+)?)$/u.exec(text.trim());
-  if (!match) return null;
-  const days = Number(match[1] ?? '0');
-  const hours = Number(match[2] ?? '0');
-  const minutes = Number(match[3] ?? '0');
-  const seconds = Number(match[4] ?? '0');
-  return (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1_000;
 }
 
 /** Parse `ps -axo pid=,ppid=,time=` and collect cumulative CPU ms for `rootPid` and all descendants. */

@@ -222,6 +222,7 @@ describe('host apps installation', () => {
         'operation',
         'logs',
         'target-logs',
+        'target-logs-follow',
         /*
          * The read half of the job surface arrives in a `runtime-read` grant, because
          * the declaration expands a scope into the operations that carry it. Starting
@@ -251,7 +252,7 @@ describe('host apps installation', () => {
     expect(receipt.runtimeOwnerDeclaration).toMatchObject({
       service: 'stitchdevkit.runtime-owner',
       path: declarationPath,
-      callers: 22,
+      callers: 23,
       listing: 'listed',
     });
     expect(receipt.capabilities.capabilities).toContain('declared-runtime-owner');

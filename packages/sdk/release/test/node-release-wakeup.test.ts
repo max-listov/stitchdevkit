@@ -14,8 +14,8 @@ import { linuxTest } from '../../../../test/fixtures/native-required.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { until } from '../../../../test/fixtures/until.ts';
 import { loadOnDemand } from '../../src/load-on-demand.ts';
+import { createPathWatch } from '../../src/path-watch.ts';
 import { readState, writeState } from '../src/node/observation/release-state.ts';
-import { createReleaseJournalWatch } from '../src/node/release/journal-watch.ts';
 import { startNodeReleaseWakeup } from '../src/node/release/wakeup.ts';
 import {
   readReleaseWakeupAck,
@@ -503,7 +503,7 @@ test('a directory created while the watch is being armed is seen, whichever mome
     const root = await tempRoot('journal-watch-');
     const entries = path.join(root, 'state/runtime/observation/entries');
     let changes = 0;
-    const watcher = createReleaseJournalWatch(() => {
+    const watcher = createPathWatch(() => {
       changes += 1;
     });
     cleanups.push(async () => watcher.close());

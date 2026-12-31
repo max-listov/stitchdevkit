@@ -3,6 +3,7 @@ import path from 'node:path';
 import { sleepAbortable } from '../../../../src/abortable-sleep.ts';
 import { isMissing } from '../../../../src/fs-presence.ts';
 import { isNodeGenerationName } from './dev-build.ts';
+import { readNodeRunProcesses } from './node-runs.ts';
 import {
   defaultProcessTable,
   PROCESS_TABLE_READ_BUDGET_MS,
@@ -104,18 +105,29 @@ function lineage(table: readonly ProcessRecord[], pid: number): Set<number> {
  * the installer restarts that service itself once the switch has happened. Any other process of
  * a previous generation, whatever it is doing, may hold a node-state lock under a protocol the
  * new generation does not share.
+ *
+ * A run in the node's queue is not counted either, with everything it started: one that holds a
+ * place and one that stands in line. The queue is shared by every version of DevKit on the node,
+ * those the projects pin included, under the kernel lock and in files each of them reads, so the
+ * version of a run is not a protocol of its own. Its generation directory is kept while it runs
+ * (`generation-in-use.ts`). On a node whose queue is never empty the switch would otherwise never come.
  */
 export async function readPreviousGenerationWriters(input: {
   libraryRoot: string;
   targetVersion: string;
   processTable: ProcessTableReader;
   selfPid?: number;
+  /** The processes of the node's runs (`node-runs.ts`); none when absent. */
+  runPids?: ReadonlySet<number>;
   signal?: AbortSignal;
 }): Promise<ProcessRecord[]> {
   input.signal?.throwIfAborted();
   const roots = await libraryRoots(input.libraryRoot);
   const table = await input.processTable(input.signal);
   const own = lineage(table, input.selfPid ?? process.pid);
+  const runs = input.runPids ?? new Set<number>();
+  const ofRun = (record: ProcessRecord) =>
+    runs.size > 0 && [...lineage(table, record.pid)].some((pid) => runs.has(pid));
   return table.filter(
     (record) =>
       !own.has(record.pid) &&
@@ -126,21 +138,30 @@ export async function readPreviousGenerationWriters(input: {
           inPreviousGeneration(roots, input.targetVersion, argument),
         ) ||
         (record.commandLine !== null &&
-          lineInPreviousGeneration(roots, input.targetVersion, record.commandLine))),
+          lineInPreviousGeneration(roots, input.targetVersion, record.commandLine))) &&
+      !ofRun(record),
   );
 }
 
-function aliveRefusal(writers: readonly ProcessRecord[]): NodeUpdateRefusal {
+function aliveRefusal(
+  writers: readonly ProcessRecord[],
+  runsUnreadable: string | null,
+): NodeUpdateRefusal {
   const pids = writers.map((writer) => writer.pid);
   return new NodeUpdateRefusal('previous-writers-alive', {
     qualifier: `pids-${pids.slice(0, NAMED_PIDS).join('-')}`,
     cause: new Error(
-      writers
-        .map(
+      [
+        ...writers.map(
           (writer) =>
             `pid ${writer.pid} ${writer.executable ?? '?'}: ${writer.commandLine ?? writer.argv.join(' ')}`,
-        )
-        .join('\n'),
+        ),
+        ...(runsUnreadable === null
+          ? []
+          : [
+              `the runs of the node are among them, its queue is unreadable: ${runsUnreadable}`,
+            ]),
+      ].join('\n'),
     ),
   });
 }
@@ -155,6 +176,8 @@ export async function awaitPreviousGenerationQuiescence(
     libraryRoot: string;
     targetVersion: string;
     platform: NodeJS.Platform;
+    /** The node profile, beside which the settings name the queue of the node. */
+    profileFile: string;
     signal?: AbortSignal;
   } & PreviousWritersOptions,
 ): Promise<void> {
@@ -162,12 +185,14 @@ export async function awaitPreviousGenerationQuiescence(
   const deadline = performance.now() + (input.drainMs ?? PREVIOUS_WRITERS_DRAIN_MS);
   for (;;) {
     input.signal?.throwIfAborted();
+    const runs = await readNodeRunProcesses(input.profileFile);
     let writers: ProcessRecord[];
     try {
       writers = await readPreviousGenerationWriters({
         libraryRoot: input.libraryRoot,
         targetVersion: input.targetVersion,
         processTable,
+        runPids: runs.pids,
         ...(input.signal ? { signal: input.signal } : {}),
       });
     } catch (error) {
@@ -176,7 +201,7 @@ export async function awaitPreviousGenerationQuiescence(
       throw error;
     }
     if (writers.length === 0) return;
-    if (performance.now() >= deadline) throw aliveRefusal(writers);
+    if (performance.now() >= deadline) throw aliveRefusal(writers, runs.unreadable);
     await sleepAbortable(input.pollMs ?? PREVIOUS_WRITERS_POLL_MS, input.signal);
   }
 }

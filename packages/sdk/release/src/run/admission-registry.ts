@@ -3,8 +3,10 @@ import path from 'node:path';
 import { writeFileAtomic } from 'stitchkit/files';
 import { ProcessInstanceSchema } from 'stitchkit/process';
 import { z } from 'zod';
+import { sleepAbortable } from '../../../src/abortable-sleep.ts';
 import { mkdirExactMode } from '../../../src/exact-mode-directory.ts';
-import { isMissing } from '../../../src/fs-presence.ts';
+import { isMissing, statOrNull } from '../../../src/fs-presence.ts';
+import { createPathWatch } from '../../../src/path-watch.ts';
 import { UtcInstantSchema } from '../../../src/wire-primitives.ts';
 import { RunCacheAccessSchema, RunDiskReservationSchema } from './admission-disk.ts';
 import { RunBudgetSchema } from './envelope-contract.ts';
@@ -67,6 +69,50 @@ const RunAdmissionRegistrySchema = z
   );
 export type RunAdmissionRegistry = z.infer<typeof RunAdmissionRegistrySchema>;
 
+/** The line of waiting runs (`admission-queue.ts`): a run that leaves it may leave its turn to the next one. */
+export const runQueueFile = (stateRoot: string): string =>
+  path.join(stateRoot, 'run-queue.json');
+
+/** The places and the line as they are written now, for `untilPlacesChange`. */
+export async function placesAsWritten(stateRoot: string): Promise<string> {
+  const files = [runAdmissionsFile(stateRoot), runQueueFile(stateRoot)];
+  const facts = await Promise.all(files.map(statOrNull));
+  return facts.map((one) => (one ? `${one.ino} ${one.mtimeMs}` : '')).join();
+}
+
+/**
+ * Wait so long, or until somebody took a place, gave one back or left the line since `since`. Whoever writes the
+ * places wakes the run, and nothing is looked at by the clock.
+ */
+export async function untilPlacesChange(
+  stateRoot: string,
+  ms: number,
+  signal?: AbortSignal,
+  since?: string,
+): Promise<void> {
+  const over = new AbortController();
+  const changed = Promise.withResolvers<void>();
+  let before = since;
+  const look = async (): Promise<void> => {
+    const now = await placesAsWritten(stateRoot);
+    before ??= now;
+    if (now !== before) changed.resolve();
+  };
+  const watch = createPathWatch(() => void look().catch(changed.reject));
+  try {
+    await watch
+      .update([{ path: runAdmissionsFile(stateRoot) }, { path: runQueueFile(stateRoot) }])
+      // tolerates: a machine that has no watch left to give; the pause then lasts its whole time.
+      .catch(() => undefined);
+    await look();
+    const until = signal ? AbortSignal.any([signal, over.signal]) : over.signal;
+    await Promise.race([changed.promise, sleepAbortable(ms, until)]);
+  } finally {
+    over.abort();
+    watch.close();
+  }
+}
+
 export function runAdmissionsFile(stateRoot: string): string {
   return path.join(stateRoot, 'run-admissions.json');
 }
@@ -114,11 +160,41 @@ function parseRegistry(raw: string, file: string): RunAdmissionRegistry {
   return parsed.data;
 }
 
+/** The bytes of the registry, or `null` on a node without one. */
+function readRegistryText(stateRoot: string): string | null {
+  // Synchronous: the node event indexer reads it every two seconds, and a pool round trip costs more.
+  try {
+    return readFileSync(runAdmissionsFile(stateRoot), 'utf8');
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw new RunWorkloadError('run-admissions-unreadable', 'registry IO failed', {
+      cause: error,
+    });
+  }
+}
+
+/**
+ * Keep who holds a place. Called under the admission lock, by every attempt of every run that waits, and most of them
+ * change nobody. The same registry is not written again: thirty waiting runs rewrote it six times a second, and each
+ * time every reader that watches it read the whole queue.
+ */
 export async function writeRunAdmissions(
   stateRoot: string,
   admissions: readonly RunAdmission[],
 ): Promise<void> {
   const file = runAdmissionsFile(stateRoot);
+  const text = `${JSON.stringify(
+    RunAdmissionRegistrySchema.parse({
+      schema: 'run-admissions/v2',
+      admissions: [...admissions].sort(
+        (left, right) =>
+          left.pid - right.pid || left.admissionId.localeCompare(right.admissionId),
+      ),
+    }),
+    null,
+    2,
+  )}\n`;
+  if (readRegistryText(stateRoot) === text) return;
   await mkdirExactMode(path.dirname(file), { mode: 0o750, recursive: true });
   /*
    * Written beside and renamed over, never rewritten in place. Runs of two users
@@ -127,38 +203,14 @@ export async function writeRunAdmissions(
    * release's gates were refused with EACCES on a registry root had written.
    * A rename needs the directory, which the operator grants to both.
    */
-  await writeFileAtomic(
-    file,
-    `${JSON.stringify(
-      RunAdmissionRegistrySchema.parse({
-        schema: 'run-admissions/v2',
-        admissions: [...admissions].sort(
-          (left, right) =>
-            left.pid - right.pid || left.admissionId.localeCompare(right.admissionId),
-        ),
-      }),
-      null,
-      2,
-    )}\n`,
-    { mode: 0o640, durability: 'directory' },
-  );
+  await writeFileAtomic(file, text, { mode: 0o640, durability: 'directory' });
 }
 
 /** The living and the dead of the registry, as written; a node without one holds nobody. */
 export async function readRunAdmissions(
   stateRoot: string,
 ): Promise<RunAdmissionRegistry> {
-  // Synchronous: the node event indexer reads it every two seconds, and a pool round trip costs more.
-  let raw: string | null;
-  try {
-    raw = readFileSync(runAdmissionsFile(stateRoot), 'utf8');
-  } catch (error) {
-    if (!isMissing(error))
-      throw new RunWorkloadError('run-admissions-unreadable', 'registry IO failed', {
-        cause: error,
-      });
-    raw = null;
-  }
+  const raw = readRegistryText(stateRoot);
   if (raw === null) return { schema: 'run-admissions/v2', admissions: [] };
   /*
    * A damaged registry is not an empty one, and reading it as empty would admit

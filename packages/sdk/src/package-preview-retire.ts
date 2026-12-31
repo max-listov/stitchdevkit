@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { writeFileAtomic } from 'stitchkit/files';
 import { readBoundedRegularFileOrNull } from './bounded-file.ts';
 import { isCatalogSpec } from './bun-catalog.ts';
 import { resolveConsumerInstallRoots } from './consumer-install-roots.ts';
@@ -54,6 +53,7 @@ import {
   planCatalogMove,
 } from './package-preview-retire-catalog.ts';
 import { type PreviewedRules, rebuildPreviewedRules } from './package-preview-rules.ts';
+import { writeProjectFile } from './project-file.ts';
 import { SemanticVersionSchema } from './semantic-version.ts';
 
 /**
@@ -257,7 +257,7 @@ async function retireLegacyPackageForm(input: {
         const current = await readBoundedRegularFileOrNull(file, MANIFEST_MAX_BYTES);
         if (current === null) continue;
         const stripped = stripLegacyTrialCatalogEntry(current, name);
-        if (stripped !== null) await writeFileAtomic(file, stripped);
+        if (stripped !== null) await writeProjectFile(file, stripped);
       }
       for (const move of catalogMoves) await applyCatalogMove(move);
       for (const file of overridePins) {

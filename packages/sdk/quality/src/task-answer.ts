@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { BacklogStageSchema } from './backlog-reference.ts';
+import { ReturnedCheckSchema } from './check-list.ts';
+import { ShippableSchema } from './check-list-release.ts';
 import type { TaskCard } from './task-card-schema.ts';
 import { type TaskCheck, taskWorkState } from './task-check.ts';
+import { TASK_COMMANDS } from './task-cli-arguments.ts';
 import type { TaskDelivered, TaskDelivery } from './task-delivery.ts';
 import { taskExecutor } from './task-executor.ts';
 
@@ -16,6 +19,20 @@ const DeliveredAnswerSchema = z.strictObject({
 });
 
 type DeliveredAnswer = z.infer<typeof DeliveredAnswerSchema>;
+
+const PublishedAnswerSchema = z.strictObject({
+  /** The dependency the requirement is of. */
+  task: z.string(),
+  project: z.string(),
+  registry: z.string(),
+  package: z.string(),
+  /** The version, or in words what the version has to carry. */
+  asked: z.string(),
+  state: z.enum(['published', 'not-published', 'unknown']),
+  /** The version that satisfies it. */
+  version: z.string().nullable(),
+  why: z.string().nullable(),
+});
 
 const TaskAnswerSchema = z.strictObject({
   file: z.string(),
@@ -43,8 +60,11 @@ const TaskAnswerSchema = z.strictObject({
   itemsError: z.string().optional(),
   /** A closed task against each installed build; empty when nobody said what is installed. */
   delivery: z.array(DeliveredAnswerSchema).optional(),
+  /** What it needs published, as the release history answers. */
+  published: z.array(PublishedAnswerSchema).optional(),
 });
 export type TaskAnswer = z.infer<typeof TaskAnswerSchema>;
+export type PublishedAnswer = z.infer<typeof PublishedAnswerSchema>;
 
 const KeptNumbersAnswerSchema = z.strictObject({
   count: z.number().int().positive(),
@@ -54,19 +74,7 @@ const KeptNumbersAnswerSchema = z.strictObject({
 /** What `devkit task … --json` prints. */
 export const DevkitTaskOutputSchema = z.strictObject({
   schema: z.literal('devkit-task/v1'),
-  command: z.enum([
-    'new',
-    'take',
-    'hold',
-    'done',
-    'freeze',
-    'tick',
-    'check',
-    'settle',
-    'delivered',
-    'show',
-    'list',
-  ]),
+  command: z.enum(TASK_COMMANDS),
   tasks: z.array(TaskAnswerSchema),
   /** The live numbers `done` wrote as words, and why they are not those of now when they are not. */
   liveNumbers: KeptNumbersAnswerSchema.optional(),
@@ -81,6 +89,33 @@ export const DevkitTaskOutputSchema = z.strictObject({
       }),
     )
     .optional(),
+  /** What `settle` wrote into the common lists that a run said something new to. */
+  lists: z
+    .array(
+      z.strictObject({
+        name: z.string(),
+        file: z.string(),
+        passed: z.number().int().nonnegative(),
+        returned: z.array(ReturnedCheckSchema),
+        open: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
+  /** What `written` put into the common list, and where that is. */
+  carried: z
+    .strictObject({
+      list: z.string(),
+      items: z.array(
+        z.strictObject({
+          item: z.string(),
+          text: z.string(),
+          isAfterRelease: z.boolean(),
+        }),
+      ),
+    })
+    .optional(),
+  /** What `shippable` found in the common list. */
+  shippable: ShippableSchema.optional(),
   /** What `delivered` was judged against, and how many closed tasks came out which way. */
   installed: z
     .array(
@@ -99,7 +134,6 @@ export const DevkitTaskOutputSchema = z.strictObject({
     .optional(),
 });
 export type DevkitTaskOutput = z.infer<typeof DevkitTaskOutputSchema>;
-export type TaskCommand = z.infer<typeof DevkitTaskOutputSchema>['command'];
 
 const count = (boxes: { done: number; total: number } | undefined) =>
   boxes === undefined ? null : `${boxes.done}/${boxes.total}`;
@@ -140,6 +174,10 @@ export function describe(answer: TaskAnswer): string[] {
         `  ${id} [${state === 'done' ? 'x' : state === 'open' ? ' ' : state}] ${text}${under === undefined ? '' : `  (under «${under}», in neither list)`}`,
     ),
     ...(answer.itemsError === undefined ? [] : [`  ${answer.itemsError}`]),
+    ...(answer.published ?? []).map(
+      (one) =>
+        `  ${one.state === 'unknown' ? 'publication not known' : one.state}: ${one.package} of ${one.project} in ${one.registry}, ${one.asked}${one.version === null || one.version === one.asked ? '' : ` → ${one.version}`}${one.why === null ? '' : ` (${one.why})`}`,
+    ),
     ...(answer.delivery ?? []).map(describeDelivered),
     ...(answer.delivery?.length === 0
       ? ['  delivery not known: no installer has said what is installed']

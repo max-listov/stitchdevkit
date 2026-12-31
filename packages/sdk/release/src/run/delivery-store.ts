@@ -110,6 +110,7 @@ async function waitingRuns(now: Date): Promise<RunTime[]> {
     label: waiter.label,
     project: waiter.project,
     cwd: waiter.cwd ?? null,
+    repository: null,
     kind: waiter.kind,
     status: 'aborted',
     actor: waiter.actor,

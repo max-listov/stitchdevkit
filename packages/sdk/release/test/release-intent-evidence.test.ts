@@ -212,7 +212,7 @@ describe('release intent and work item evidence', () => {
       ReleaseIntentDeclarationBodySchema.parse({
         schemaVersion: 2,
         purpose: { status: 'not-provided' },
-        workItems: { status: 'declared', items: Array(65).fill(item) },
+        workItems: { status: 'declared', items: Array(257).fill(item) },
         provenance: {
           kind: 'human-authored',
           declaredAt: '2026-08-27T21:01:00.000Z',

@@ -4,7 +4,7 @@ description: Stable identity, durable journal, lifecycle events, verified verdic
 type: architecture
 status: active
 created: 2026-08-22
-updated: 2026-12-27 14:27 +04:00
+updated: 2026-12-30 18:15 +04:00
 ---
 
 # Release observation
@@ -214,12 +214,51 @@ diagnostics. Resuming after it would skip that record. A restored copy with the 
 record still accepts the opaque cursor. A genuinely empty journal read from `null` returns a
 complete empty page. Use strict reads for imports so a malformed transition stops the checkpoint.
 
+#### A release made in parts
+
+A release may be built now, published later and installed later still. It stays one record. The project gives `conductPublication` the
+whole plan, names the stage that publishes, and names the part it wants to run:
+
+```ts
+await conductPublication({
+  publication: { ...release, stages: ['tag', 'build', 'publish', 'install'], publishStage: 'publish' },
+  stages,
+  until: 'build', // the next start says `from: 'publish'`
+  journal: commandPublicationJournal(),
+  report: console.error,
+});
+```
+
+| Start | Record | `state` of the outcome |
+|---|---|---|
+| ends before the last stage of the plan (`until`) | stays open and names the stage it goes on with in `pausedBefore` | `paused` |
+| `from` the stage where an earlier part stopped, same package, version, commit and plan | goes on in that record, whose `id` the outcome gives | `verified` after the last stage |
+| `from` any other stage, as after a failure | a record of its own, planned from that stage on | `verified` after the last stage |
+
+A failed record is never gone on in: a second try is a second record, so tries can be counted.
+
+`publishedAt` is when the stage named by `publishStage` ended. Every later transition carries it, and so does a later record of the same version
+and commit. A reader that tells people about releases uses it so:
+
+- the version is out: `publishedAt` is set for the first time, whatever `outcome` says;
+- the release is complete: `verified`;
+- the version is out and did not reach a machine: `failed` with `publishedAt` set;
+- nothing went wrong: `paused` of `readNodePublications`, and `running` with `pausedBefore` elsewhere. Name the failed states, `failed` and `aborted`,
+  instead of taking every other one for a failure.
+
+It is `null` in the records of a DevKit before 0.338.0 and of a script that calls `publication-observe` itself. `releaseUrl` is recorded
+from the same moment, because before it the address leads nowhere.
+
+The conductor tells both to `publication-observe` in `DEVKIT_PUBLICATION_PROGRESS`. A command older than the conductor does not read it:
+the parts are still one record, without `publishedAt` and `pausedBefore`.
+
 #### Publications in flight
 
 `readNodePublications()` from `stitchdevkit/release/run-observation` answers what a list of sessions asks: which
 publications this machine conducts now, and which ended within the last ten minutes. It opens the newest records of the
 journal alone (one day back, at most 2 000), so a new process answers in tens of milliseconds where folding a ledger of
-fourteen thousand records takes seconds. It never replaces `readPublicationRuns`, which reads the whole ledger.
+fourteen thousand records takes seconds. A process that asks every few seconds opens each record once and again only when
+its file is another one, which takes it about three milliseconds of a processor. It never replaces `readPublicationRuns`, which reads the whole ledger.
 
 ```ts
 import { readNodePublications } from 'stitchdevkit/release/run-observation';
@@ -233,12 +272,13 @@ if (snapshot.status === 'ok')
 
 | Field | Meaning |
 |---|---|
-| `state` | `running`, `verified`, `failed`, or `aborted`: the publisher is gone and never said how the run ended |
+| `state` | `running`, `verified`, `failed`, `paused` between two parts of a release, or `aborted`: the publisher is gone and never said how the run ended |
+| `publishedAt` | when the version came out; `null` while it has not, and when the publisher does not say |
 | `cwd` | checkout root the publication was conducted from (`--cwd` / `ConductedPublication.repositoryRoot` / `process.cwd()`), or `null` when unrecorded |
 | `stage`, `completedStages`, `plannedStages` | the stage the run is in or stopped at, how many are behind, the declared plan |
 | `stages` | every planned stage: `name`, `number`, `status`, `startedAt`, `finishedAt`, `durationMs` |
 | `startedAt` | `null` when the first record on file is not of the first stage |
-| `finishedAt` | `null` for `running`, and for `aborted`: nobody recorded when it died |
+| `finishedAt` | `null` for `running` and `paused`, and for `aborted`: nobody recorded when it died |
 | `expectedFinishAt` | now plus what the stages ahead took in the last verified publication of the package; `null` without one |
 | `mirrors` | the same release (project, package, version and commit) as an observer of another registry reports it |
 | `publisher` | what is known of the conducting process, below |
@@ -568,7 +608,61 @@ missing downtime or activation evidence. The deterministic logical event id is u
 reconciliation returns an existing retained v1/v2/v3 event instead of creating a second release
 verdict.
 
-## A transition that arrives without asking
+## A release that arrives without asking
+
+A node tells the topic `releaseLifecycleTopic` about each release the moment a journal says something new:
+`node-release-news/v1`, one signal with the release in it. It is the same for a deployment and for a
+publication, for a success and for a failure. Nobody has to read anything after it, and nobody has to ask by
+the clock.
+
+| Field | What it says |
+|---|---|
+| `node` | The machine that made the releases, by the name it gives itself |
+| `releases` | Each release that said something new, whole as it stands now: the record of [release-history.md](release-history.md), with `id`, `kind`, `identity`, `version`, `outcome`, `stage`, `reason`, `actor`, `startedAt`, `finishedAt`, `durationMs`, `summary` |
+| `failureNotes` | Each [note on a failure](release-history.md#why-a-release-failed) that was written or withdrawn, also of a release told long ago |
+| `after` | The mark the signal before this one ended with |
+| `mark` | The mark of the history with these releases in it |
+
+A release is told when it begins, at each stage and when it ends, always under the same `id`. The end is the
+signal whose release has `finishedAt`; a record that comes a moment later, such as the measured stages, tells
+the same finished release once more. Who announces an end announces an `id` once.
+
+A subscriber reads the history once, when its subscription stands, and lives on the signals from there:
+
+```ts
+import { readReleaseHistoryPage, readReleaseNews } from 'stitchdevkit/release/read-only';
+
+const reading = readReleaseNews(event.data, mark);
+if (reading.status === 'new') {
+  take(reading.releases, reading.failureNotes);
+  mark = reading.mark;
+}
+if (reading.status === 'missed') await catchUp(); // readReleaseHistoryPage(client, { after: mark, failureNotes: true })
+```
+
+| `status` | What it means |
+|---|---|
+| `new` | Take `releases` and `failureNotes` and keep `mark`. Nothing was between it and the mark held |
+| `known` | The reader has it already: the signal came twice, or its reading was ahead of it |
+| `missed` | Something was in between, or the change was too much for one signal: read once `after` the mark held |
+| `other` | Another signal of the same topic |
+
+The mark is kept with what was taken, so a link that broke in the minute of a release costs one reading when
+the subscription stands again, and the release is taken once. A `gap` of the wire asks for the same reading.
+
+A node that tells its releases says so: `node.capabilities` of its snapshot lists `node-release-news`
+version 1. Without it the silence of a topic means nothing: the node runs an earlier DevKit, or its profile names
+no topic or no socket, and its releases are read from the history. A node has one mark for everything it made:
+deployments and publications are changes of one history.
+
+The node remembers the mark of the last signal the broker took, in `news-sent.json` beside the history. A
+signal that was not taken is sent again after 1, 2, 4, … 30 seconds, together with what came after it, also by
+a service started anew. What was released before the topic began is not told: it is in the history. More than
+50 releases at once, or more than a signal carries, are one signal with nothing in it, and it reads as `missed`.
+
+Measured on a node with a publication journal of fifteen thousand records, from the end of a release to the
+broker: 54 to 139 ms, of which 20 to 100 write the record, 18 to 85 take it into the history and 4 to 14 send it.
+
 ## Delivery of the latest journal change
 
 The journal remains the single source of truth. The engine sends a bounded fail-open
@@ -588,7 +682,8 @@ a cursor change. The resident publishes a coalesced `node-release-observation-ch
 operator-owned `releaseLifecycleTopic`: `catalogRevision`, `appendedRecords`, `nextCursor`.
 The payload is a hint, not release data; the subscriber reads the journal from its own cursor.
 The coverage includes lifecycle, verified, application stop-ready and journal controls.
-The publication journal is a separate surface and is not announced by this topic.
+It speaks of the journals of the deployments, for whoever keeps a copy of the observation lane. Publications are
+told by `node-release-news/v1` above.
 
 On shutdown the lifetime AbortSignal cancels the wait of a background reconcile on the catalog/index
 flock and a queued publication on the node-state publisher lock. The binding cancels the queue before
@@ -877,6 +972,11 @@ writes to the publication journal, not to the owner lane.
 
 ## Node delivery index
 
+The resident reads the index whole once. After that a pass adds the new records to the state it holds, and
+validates and encodes only those. It reads the files again when `index.json` or the directory
+`source-evidence` is not as it left them, when a retained event has no captured evidence, and after a pass that
+failed.
+
 ### Full source evidence across SDK generations
 
 From 0.223.0, `nodeReadRequest({operation: 'node-release-observation-read', after: null,
@@ -1113,6 +1213,11 @@ deployment identity, invocation, attempt and exact SHA. It is not a sealed artif
 `node-release-log-follow` resolves it only through the node's registered observation sources and
 the engine-owned invocation pointer. A caller cannot provide a runtime root, log path, executable,
 socket or shell fragment.
+
+The log of a release is read as one, from the first line: the build made ahead for it (`prewarm` of the same
+commit), its earlier attempts, then the attempt it ended with. It is read the same way after the release ended, as
+long as the node keeps the files. A line longer than `maxBytes` is a page of its own, so every page of a log that
+has more moves the cursor. The `logArtifact` of an event is one stage of it, sealed by its digest.
 
 The growing JSONL remains append-only and redacted before it reaches disk. Output records preserve
 `stdout` and `stderr` independently; incomplete lines keep separate bounded carries and oversized
@@ -1362,7 +1467,9 @@ guessing:
   `--work-items` declaration is passed, deployments and library publications fail-open collect closed
   backlog cards between `previousSha` and `sha` (from both the source repository's `backlog/done/`
   and sibling companion backlog repositories linked via `.passport.json`), sealing a V2 intent with
-  `provenance.kind: 'auto-collected'`.
+  `provenance.kind: 'auto-collected'`. One release names up to 64 tasks: those another project asked
+  for (`requested-by`) come first, then those closed last. The rest is printed by file and answered in
+  `omitted` of `collectClosedWorkItems`. Readers take up to 256, so a later version may write more.
 
 All new fields on strict event and run schemas are strictly `.optional()` (never `.default(...)`) so
 historical journal records and `verifyNodeSourceEvidence` digests remain unchanged. Because strict

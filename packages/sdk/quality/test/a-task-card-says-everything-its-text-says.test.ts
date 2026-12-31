@@ -24,8 +24,7 @@ describe('a task card', () => {
         'created: 2026-12-01 10:00 +00:00',
         'requested-by: example/consumer',
         'implementation-repository: example/library',
-        'workItemId: 6f8c6a52-2f0f-4a55-8b0b-1c2b7a3d9e10',
-        'handoffId: 7f8c6a52-2f0f-4a55-8b0b-1c2b7a3d9e10',
+        'id: kwkjfb0s',
         'because: the check asks for it',
         'defrost: a second reader appears',
         'voices: [abcd1234, efgh5678]',
@@ -41,6 +40,7 @@ describe('a task card', () => {
     );
     expect(TaskCardSchema.parse(read)).toEqual(read);
     expect(read).toMatchObject({
+      id: 'kwkjfb0s',
       name: '2026-12-01-example.md',
       stage: 'planned',
       outboxRecipient: null,

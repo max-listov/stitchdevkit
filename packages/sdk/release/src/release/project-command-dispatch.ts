@@ -9,15 +9,13 @@ import {
 } from '../contract/project.ts';
 import type { DeploymentFactsRead } from '../deployment/node-facts.ts';
 import type { ReleaseCliObserver, runDeployCli } from '../runner/deploy.ts';
+import { deployNeedsNodeRunPlace } from '../runner/deploy-run-place.ts';
 import { releaseRunnerProgram } from '../runner/release-runner-program.ts';
 import { ReleaseUsageError } from '../runner/release-usage-error.ts';
 import { isReleaseEngineCommand, type runReleaseEngineCli } from '../runner/runner.ts';
 import type { RunnerContext, RunnerOfContext } from '../runner/runner-command.ts';
 import { repositoryCommandOf } from '../runner/runner-repository-commands.ts';
-import {
-  deployNeedsNodeRunPlace,
-  type withRunnerNodeRunPlace,
-} from '../runner/runner-run-place.ts';
+import type { withRunnerNodeRunPlace } from '../runner/runner-run-place.ts';
 import type { NodeAsk } from '../transports/node-ask.ts';
 import { DESKTOP_RELEASE_USAGE } from './command-usages.ts';
 import { type ReleaseProjectDeclaration, requireRelease } from './project-declaration.ts';

@@ -4,7 +4,7 @@ description: Unified systemd development stands from devkit.config.ts or devkit.
 type: architecture
 status: active
 created: 2026-11-23 21:38 +08:00
-updated: 2026-12-28 23:35 +04:00
+updated: 2026-12-30 14:45 +04:00
 ---
 
 # Development stands (`devkit dev`) and node parking
@@ -615,11 +615,35 @@ appending cleanly, and readers normalize them to `devkit-process` / `ad-hoc`.
   caller acts for; the journal records it as `actor` beside the verified `caller`, and a call without
   it as `unknown`, never as the owner process. The scope opens no runtime operation and no pin.
 
-## Stopped-stand Next.js dev cache retention
+## What Next.js left in a stopped stand
 
-DevKit owns retention of `.next/dev` and `.next/diagnostics` directories inside discovered
-`[X-StitchDevKit-DevStand]` stands and parking-policy checkouts (`node/dev-stands/next-cache-retention.ts` plans, `next-cache-apply.ts` removes),
-leaving `.next/cache`, production builds, and active stands untouched.
+DevKit removes what Next.js left inside discovered `[X-StitchDevKit-DevStand]` stands and
+parking-policy checkouts (`node/dev-stands/next-output-discovery.ts` finds it,
+`next-cache-retention.ts` plans, `next-cache-apply.ts` removes). A running stand keeps everything.
+
+**Where it is looked for.** `.next` is known by its name. `distDir` can name any other directory, so
+beside a `next.config.*` every directory is asked by its content: `dev` in it holds a
+`build-manifest.json` and a `prerender-manifest.json`, or the directory itself holds a `BUILD_ID` and a
+`build-manifest.json`. An output deeper in the application (`build/site`) is taken from the line
+Next.js writes into `next-env.d.ts`. The `dist` of another bundler has none of these and stays. An
+output outside its application is not looked for.
+
+**What goes, and when.**
+
+| Kind in the plan | What it is | Goes from |
+|---|---|---|
+| `next-dev`, `next-diagnostics` | `dev` and `diagnostics` inside the output directory | a stand whose roles for that application are stopped |
+| `next-build` | the whole output directory, with a build or a cache in it | a stand that sleeps and comes back without it |
+| `interrupted-removal` | what a killed removal had already renamed | the same stands |
+
+A stand sleeps when the node may park it, all its roles are stopped and none of its
+`recoverablePaths` is left on the disk; otherwise the plan says `stand-awake`. A stand that declares no
+recoverable path never sleeps in this sense. It comes back without a build when it has a `wake.build`,
+when its role runs `next dev` or the `dev` script and none runs `next start` or the standalone server,
+or when `recoverablePaths` names the output. For a checkout without roles `.next` in the policy means
+the Next.js output of every package. Otherwise the plan says `needed-to-start`: a role with a command
+of its own does not tell whether it serves the build, and `recoverablePaths` or `wake.build` in the
+stand's declaration answers it.
 
 `node-dev-stand sweep` does it by itself: every walk removes what a stopped stand has not written for
 24 hours, and sooner when the disk is short
@@ -629,17 +653,16 @@ walk with exit code 1. The two commands are the same work by hand, with a plan t
 
 - `devkit dev-stand-next-cache-plan [--max-age-hours <n>] [--json]` inspects stands read-only
   (writing no lock files or disk mutations) and prints a digest-bound `dev-stand-next-cache-plan/v1`
-  (default idle age: 24 hours). Each discovered `.next/dev`, `.next/diagnostics`, or interrupted
-  staging directory is checked against: owning role status (matched by unit `WorkingDirectory=`,
+  (default idle age: 24 hours). Each directory found is checked against: owning role status (matched by unit `WorkingDirectory=`,
   falling back fail-closed to all roles), active `release-memory` pauses (`memory-paused`), active
   DevKit runs in the stand tree (`active-run`), `/proc` `cwd`/`exe`/`fd` liveness (`live`, or
   fail-closed `liveness-unmeasurable`), existing stand lock (`occupied`), an active pin (`pinned`), and symlink/mount safety.
 - `devkit dev-stand-next-cache-apply --plan <file> [--json]` verifies the unchanged `planId`,
-  acquires `withDevStandLock` non-blockingly per stand, re-verifies every guard (live role status,
+  acquires `withDevStandLock` non-blockingly per stand, finds the directory again, re-verifies every guard (live role status,
   memory pauses, active runs, `/proc`, exact `dev`/`ino` identity, nanosecond `lastUsedAt` age (the latest write; a search or a copy that
   only reads the files does not make a cache used), and
-  single-mount anchored walk), atomically renames expired targets to `.next/.devkit-next-cache-removing-<uuid>`
-  under the lock, removes the staged tree outside the lock, and emits `dev-stand-next-cache-receipt/v1`.
+  single-mount anchored walk), atomically renames expired targets to `.devkit-next-cache-removing-<uuid>`
+  beside them under the lock, removes the staged tree outside the lock, and emits `dev-stand-next-cache-receipt/v1`.
 - Browser-safe tolerant reader contracts (`CompatibleDevStandNextCachePlanSchema`,
   `CompatibleDevStandNextCacheReceiptSchema`) are exported from `stitchdevkit/release/contracts` and
   `stitchdevkit/release/read-only`.

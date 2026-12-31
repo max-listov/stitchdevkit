@@ -10,6 +10,12 @@ export interface FileSnapshotPolicy {
 }
 
 /**
+ * A file of an installed package. Bun links it into its cache, so an install of another project at the same
+ * moment moves its ctime.
+ */
+export const INSTALLED_PACKAGE_FILE: FileSnapshotPolicy = { sharedInode: true };
+
+/**
  * Whether a descriptor's metadata after a read says the bytes may not be the ones read.
  * Self-contained: the owner bootstrap embeds it by source beside `readBoundedRegularBytes`.
  */

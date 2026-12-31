@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds.ts';
+import { DEFAULT_HERMETIC_BUILD_BOUNDS } from '../build/build-bounds-contract.ts';
 import { resolveBuildMode } from '../build/build-mode.ts';
 import {
   batchReleaseBuilds,

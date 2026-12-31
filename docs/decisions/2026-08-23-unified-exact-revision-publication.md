@@ -2,9 +2,9 @@
 title: Production changes publish one exact revision
 description: Treat committed and captured workspace source as provenance variants of one publication transaction.
 type: decision
-status: active
+status: accepted
 created: 2026-08-23
-updated: 2026-08-23
+updated: 2026-12-29 16:49 +04:00
 ---
 
 # Production changes publish one exact revision

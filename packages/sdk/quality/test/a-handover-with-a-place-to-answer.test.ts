@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { runProcess } from '../../../../test/fixtures/run-process.ts';
 import { temporaryRoots } from '../../../../test/fixtures/temp-root.ts';
 import { inspectBacklogContract } from '../src/backlog-contract.ts';
 import {
-  handoffReferenceOf,
   participantsOf,
   replyTarget,
   unanswerableHandovers,
@@ -237,68 +235,29 @@ describe('who the result goes to', () => {
     ).toEqual({ status: 'address', role: 'handed-over', address: 'peer:two' });
   });
 
-  test('native handoff identity is a typed return route; a partial or malformed identity is refused', async () => {
-    const reference = {
-      workItemId: '00000000-0000-4000-8000-000000000001',
-      handoffId: '00000000-0000-4000-8000-000000000002',
-    };
+  test('numbers of the task itself are no place to answer, and a closed task is not refused', async () => {
     const source = HANDED_OVER_WITH_TITLE.replace(
       '\n---\n\n## Why',
-      `\nworkItemId: ${reference.workItemId}\nhandoffId: ${reference.handoffId}\n---\n\n## Why`,
+      '\nworkItemId: 00000000-0000-4000-8000-000000000001\nhandoffId: 00000000-0000-4000-8000-000000000002\n---\n\n## Why',
     );
-    const header = frontmatter(source);
-    expect(handoffReferenceOf(header)).toEqual(reference);
-    const entries = participantsOf(header);
-    expect(unanswerableHandovers(entries, handoffReferenceOf(header))).toEqual([]);
-    expect(replyTarget(entries, handoffReferenceOf(header))).toEqual({
-      status: 'native-handoff',
-      role: 'handed-over',
-      ...reference,
+    expect(replyTarget(participantsOf(frontmatter(source))).status).toBe('refused');
+    const root = await tempRoot('numbered-handover-');
+    for (const stage of ['inbox', 'done']) {
+      await mkdir(path.join(root, 'docs/backlog', stage), { recursive: true });
+      await writeFile(
+        path.join(root, `docs/backlog/${stage}/2026-09-15-${stage}.md`),
+        source,
+      );
+    }
+    const { findings, unsettleable } = await inspectBacklogContract({
+      root,
+      handoverAddressSince: '2026-09-15 08:00 +07:00',
     });
-    expect(handoffReferenceOf(`workItemId: ${reference.workItemId}`)).toBeUndefined();
-    expect(
-      handoffReferenceOf(`workItemId: invalid\nhandoffId: ${reference.handoffId}`),
-    ).toBeUndefined();
-    const root = await tempRoot('native-handoff-');
-    await mkdir(path.join(root, 'docs/backlog/inbox'), { recursive: true });
-    await writeFile(path.join(root, 'docs/backlog/inbox/2026-09-15-native.md'), source);
-    expect(
-      (
-        await inspectBacklogContract({
-          root,
-          handoverAddressSince: '2026-09-15 08:00 +07:00',
-        })
-      ).findings.filter((finding) => finding.reason === 'unanswerable-handover'),
-    ).toEqual([]);
-    const file = path.join(root, 'docs/backlog/inbox/2026-09-15-native.md');
-    const { exitCode: code, stdout } = await runProcess(
-      [
-        process.execPath,
-        path.resolve(import.meta.dir, '../src/semantic-cli.ts'),
-        'reply-to',
-        file,
-      ],
-      process.cwd(),
-      { exact: true },
-    );
-    expect(code).toBe(0);
-    expect(stdout).toBe(
-      `${JSON.stringify({ status: 'native-handoff', role: 'handed-over', ...reference })}\n`,
-    );
-    await writeFile(
-      file,
-      source.replace(`handoffId: ${reference.handoffId}`, 'handoffId: invalid'),
-    );
-    const { exitCode: negativeCode, stderr: refusal } = await runProcess(
-      [
-        process.execPath,
-        path.resolve(import.meta.dir, '../src/semantic-cli.ts'),
-        'reply-to',
-        file,
-      ],
-      process.cwd(),
-    );
-    expect(negativeCode).toBe(2);
-    expect(refusal).toContain('reply refused');
+    const about = (list: typeof findings) =>
+      list
+        .filter(({ reason }) => reason === 'unanswerable-handover')
+        .map(({ file }) => path.basename(file));
+    expect(about(findings)).toEqual(['2026-09-15-inbox.md']);
+    expect(about(unsettleable)).toEqual(['2026-09-15-done.md']);
   });
 });

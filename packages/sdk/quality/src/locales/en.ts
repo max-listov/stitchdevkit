@@ -77,4 +77,11 @@ export const en: VocabularyWords = {
       ...['like', 'likes', 'check', 'checks'],
     ],
   },
+  researchItem: { task: 'Task', before: 'Before', after: 'After' },
+  checkList: {
+    from: 'From',
+    how: 'Check',
+    afterRelease: 'After the release',
+    returned: 'Returned',
+  },
 };

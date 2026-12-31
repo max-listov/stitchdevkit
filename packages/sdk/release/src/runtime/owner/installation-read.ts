@@ -9,6 +9,7 @@ import {
   declaredEnvironment,
   runFiniteCommand,
 } from '../../../../src/command.ts';
+import { thisAccountName } from '../../../../src/this-account.ts';
 import { SYSTEMD_UNIT_NAME } from '../../contract/runtime-owner.ts';
 import { resolveRuntimeAttribution } from '../target/attribution.ts';
 import {
@@ -35,7 +36,10 @@ const TimerSchema = z
 /** systemctl short-circuits a same-user machine hop and then needs its explicit local bus directory. */
 export function timerManagerEnvironment(
   user: string | undefined,
-  account: { username: string; uid: number } = userInfo(),
+  account: { username: string; uid: number } = {
+    username: thisAccountName(),
+    uid: userInfo().uid,
+  },
   inherited: NodeJS.ProcessEnv = Bun.env,
 ): NodeJS.ProcessEnv {
   return user === account.username

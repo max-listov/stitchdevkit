@@ -4,7 +4,7 @@ description: The current form of `.passport.json` — what it holds, why the doc
 type: architecture
 status: active
 created: 2026-09-15
-updated: 2026-12-29 02:46 +04:00
+updated: 2026-12-29 10:05 +04:00
 ---
 
 # Repository passport
@@ -200,6 +200,24 @@ the header and the safe repair are described in
 [backlog contract](./backlog-contract.md#task-category). The report prints the threshold and the basis
 of each rule. `backlogLanes` is not accepted: tasks lie directly in the five canonical
 stages, and the kind of work is expressed by the `category` field.
+
+### `rules.requiredSections` — the sections a live task must have from a threshold
+
+```json
+"requiredSections": [
+  { "section": "origin", "since": "2026-12-29 12:00 +00:00", "reason": "a task says who asked for it" }
+]
+```
+
+`section` is a key of the vocabulary: `origin`, `why`, `result`, `plan` or `acceptance`. How the heading is written says
+`rules.vocabulary`, which the rule needs. `since` and `basis` are those of `requiredFields`. `stages` names `inbox`, `planned`
+or `in-progress` when not all of them are asked. Closed and frozen tasks never are.
+
+The heading holds the bare name: `## Origin (a letter of June)` is not read as the section, and the refusal names its line.
+
+One rule answers in `devkit task new`, `take` and `done`, `devkit doc check`, `devkit quality stamp` and `devkit quality
+backlog`, as `missing-required-section`. A refused command writes nothing. `devkit task new` without a text writes the headings
+of the required sections beside its own.
 
 ### `about` — what the project is, in one line
 
